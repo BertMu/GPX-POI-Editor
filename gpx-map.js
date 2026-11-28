@@ -255,7 +255,7 @@ function updateLegend() {
   tools.style.marginTop = '7px';
   const renameButton = document.createElement('button');
   renameButton.type = 'button';
-  renameButton.textContent = 'Zoek / vervang symbolen';
+  renameButton.textContent = 'Search / Replace symbol';
   renameButton.style.cssText = 'font-size:11px;padding:4px 6px;cursor:pointer;';
   renameButton.addEventListener('click', openSymbolRename);
   tools.appendChild(renameButton);
