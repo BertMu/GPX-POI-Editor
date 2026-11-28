@@ -36,12 +36,61 @@
     'car': 'cadetblue'
   };
 
+  // Automatische symbooltoekenning op basis van de POI-naam.
+  // Dit wordt uitsluitend toegepast wanneer <sym> leeg is.
+  // De toegewezen namen zijn bestaande/gebruikelijke GPX-symbolen.
+  const SYMBOL_NAME_RULES = [
+    { words: ['camping', 'campground', 'campingplatz'], sym: 'Campground', icon: 'tree' },
+    { words: ['restaurant', 'eetcafe', 'eetcafé'], sym: 'Restaurant', icon: 'cutlery' },
+    { words: ['cafe', 'café', 'coffee', 'koffiehuis', 'bakery', 'bakkerij'], sym: 'Cafe', icon: 'coffee' },
+    { words: ['bar', 'pub', 'biercafe', 'biercafé'], sym: 'Bar', icon: 'beer' },
+    { words: ['hotel', 'hostel', 'lodging', 'auberge', 'rifugio', 'refuge', 'berghütte'], sym: 'Hotel', icon: 'bed' },
+    { words: ['parking', 'parkplatz', 'parkeerplaats'], sym: 'Parking Area', icon: 'car' },
+    { words: ['gas station', 'fuel', 'tankstation', 'benzine'], sym: 'Gas Station', icon: 'tint' },
+    { words: ['museum','musée'], sym: 'Museum', icon: 'university' },
+    { words: ['information', 'informatie', 'toeristeninfo', 'visitor center'], sym: 'Information', icon: 'info' },
+    { words: ['shopping center', 'shopping centre', 'winkelcentrum'], sym: 'Shopping Center', icon: 'shopping-cart' },
+    { words: ['bicycle', 'bike shop', 'fietsenmaker', 'fietsverhuur'], sym: 'Bicycle', icon: 'bicycle' },
+    { words: ['scenic area', 'viewpoint', 'uitzichtpunt', 'uitkijkpunt', 'Aussichtspunkt'], sym: 'Scenic Area', icon: 'camera' },
+    { words: ['drinking water', 'drinkwater', 'water point', 'watertappunt'], sym: 'Water', icon: 'tint' },
+    { words: ['col', 'mount'], sym: 'Summit', icon: 'flag'}
+  ];
+
+  const registeredAutoSymbols = new Set();
+
+  function containsNameTerm(name, term) {
+    const escaped = normalize(term).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp('(^|[^a-z0-9])' + escaped + '($|[^a-z0-9])', 'i').test(name);
+  }
+
+  function assignMissingSymbols(wpts) {
+    wpts.forEach(w => {
+      // Een bestaand symbool (bijvoorbeeld 'Cafe') is altijd leidend.
+      if (String(w.sym || '').trim()) return;
+
+      const name = normalize(w.name);
+      if (!name) return;
+
+      for (const rule of SYMBOL_NAME_RULES) {
+        if (rule.words.some(word => containsNameTerm(name, word))) {
+          w.sym = rule.sym;
+          const symbolKey = normalize(rule.sym);
+          if (!registeredAutoSymbols.has(symbolKey)) {
+            GpxMap.registerSymbol(rule.sym, rule.icon);
+            registeredAutoSymbols.add(symbolKey);
+          }
+          break;
+        }
+      }
+    });
+  }
+
   // Woorden waarop gezocht wordt als het symbool onbekend is
   const NAME_RULES = [
     { words: ['restaurant', 'food', 'eetcafe'], color: 'red' },
     { words: ['hotel', 'lodging', 'hostel'], color: 'blue' },
     { words: ['camping', 'campground'], color: 'darkgreen' },
-    { words: ['museum'], color: 'purple' },
+    { words: ['museum','musée'], color: 'purple' },
     { words: ['parking', 'parkplatz'], color: 'gray' },
     { words: ['gas station', 'fuel', 'tankstation'], color: 'darkred' },
     { words: ['cafe', 'coffee', 'bakery', 'bakkerij'], color: 'orange' },
@@ -50,9 +99,10 @@
     { words: ['toilet', 'restroom', 'wc'], color: 'purple' },
     { words: ['bicycle', 'bike shop', 'fietsenmaker'], color: 'green' },
     { words: ['shopping', 'supermarket', 'supermarkt'], color: 'orange' },
-    { words: ['viewpoint', 'scenic', 'uitzicht'], color: 'purple' },
+    { words: ['viewpoint', 'scenic', 'uitzicht', 'Aussichtspunkt'], color: 'purple' },
     { words: ['information', 'info'], color: 'cadetblue' },
-    { words: ['shelter', 'picnic'], color: 'green' }
+    { words: ['shelter', 'picnic'], color: 'green' },
+    { words: ['webcam'], color: 'green' }
   ];
 
   let enabled = false;
@@ -91,20 +141,45 @@
     return null;
   }
 
-  function colorWaypoints(wpts, source) {
+  function clearPreviousAutomaticColor(w) {
+    // Alleen kleuren verwijderen die deze module zelf heeft ingesteld.
+    // Handmatige kleuren en kleuren uit POI Search blijven behouden.
+    if (w._poiAutoColor && w.color === w._poiAutoColor) {
+      delete w.color;
+    }
+    if (w._poiAutoColorCss && w.colorCss === w._poiAutoColorCss) {
+      delete w.colorCss;
+    }
+    delete w._poiAutoColor;
+    delete w._poiAutoColorCss;
+  }
 
-    if (!enabled) return;
+  function colorWaypoints(wpts, source) {
+    // Eerst ontbrekende symbolen aanvullen; bestaande symboolnamen blijven intact.
+    assignMissingSymbols(wpts);
 
     wpts.forEach(w => {
+      clearPreviousAutomaticColor(w);
 
-      // Bestaande kleur behouden.
-      // Dit is belangrijk voor de kleuren uit POI Search.
+      if (!enabled) return;
+
+      // 1. Bestaande kleuren (bijvoorbeeld uit POI Search of handmatig)
+      //    nooit overschrijven.
       if (w.color && isKnownColor(w.color)) return;
 
-      const color = getAutomaticColor(w);
+      // 2. Een kleur uit de GPX-extensie is expliciet en leidend.
+      //    Deze wordt door de editor bijgewerkt en mag nooit door
+      //    automatische symbool-/naamkleuren worden vervangen.
+      if (w.gpxColorCss) {
+        w.colorCss = w.gpxColorCss;
+        return;
+      }
 
+      // 3. Alleen zonder expliciete GPX-kleur automatische regels toepassen.
+      const color = getAutomaticColor(w);
       if (color && isKnownColor(color)) {
         w.color = color;
+        w._poiAutoColor = color;
       }
     });
   }
@@ -144,6 +219,11 @@
       } catch (e) {
         console.warn('Could not save color preference.', e);
       }
+
+      // Pas de keuze direct toe op reeds geladen waypoints.
+      if (window.GpxMap && typeof GpxMap.refreshWaypoints === 'function') {
+        GpxMap.refreshWaypoints();
+      }
     });
   }
 
@@ -163,5 +243,11 @@
   GpxMap.onWaypointsAdded(colorWaypoints);
 
   createOption();
+
+  // gpx-map.js herstelt browser-opgeslagen bestanden voordat deze module
+  // wordt geladen. Pas de ingestelde kleurvoorkeur daarom ook daarop toe.
+  if (typeof GpxMap.refreshWaypoints === 'function') {
+    GpxMap.refreshWaypoints();
+  }
 
 })();

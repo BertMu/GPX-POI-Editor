@@ -150,12 +150,76 @@ const PIN_COLORS = [
   ['purple', 'Purple'], ['darkpurple', 'Darkpurple'], ['pink', 'Pink'],
   ['white', 'White'], ['lightgray', 'Lightgray'], ['gray', 'Gray'], ['black', 'Black']
 ];
+
+// CSS-kleuren voor de handmatige pin-kleurkeuze.
+// De ARGB-waarde wordt als leidende kleur in de GPX opgeslagen.
+const PIN_COLOR_HEX = {
+  red: '#CB2B3E', darkred: '#8B0000', lightred: '#FF6666',
+  orange: '#F69730', beige: '#F5DEB3',
+  green: '#2AAD27', darkgreen: '#006400', lightgreen: '#9ACD32',
+  blue: '#2A81CB', darkblue: '#00008B', lightblue: '#ADD8E6',
+  cadetblue: '#5F9EA0', purple: '#9C2BCB', darkpurple: '#4B0082',
+  pink: '#FF69B4', white: '#FFFFFF', lightgray: '#D3D3D3',
+  gray: '#808080', black: '#222222'
+};
+
+function cssColorToArgb(css) {
+  const match = String(css || '').trim().match(/^#?([0-9a-f]{6})$/i);
+  return match ? '#FF' + match[1].toUpperCase() : '';
+}
+
 function markerColor(f, w) {
   if (w && w.color && PIN_COLORS.some(c => c[0] === w.color)) return w.color;   // eigen kleur van het punt
   const i = COLORS.indexOf(f.color);                                            // anders kleur van het bestand
   return AWESOME_COLORS[i >= 0 ? i : 1];
 }
+
+// Willekeurige GPX-kleuren kunnen niet als markerColor aan AwesomeMarkers
+// worden doorgegeven. Gebruik daarvoor een eigen Leaflet divIcon.
+function ensureCustomMarkerStyles() {
+  if (document.getElementById('gpx-custom-marker-styles')) return;
+
+  const style = document.createElement('style');
+  style.id = 'gpx-custom-marker-styles';
+  style.textContent = `
+    .gpx-custom-marker {
+      width: 32px;
+      height: 42px;
+      box-sizing: border-box;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      clip-path: polygon(50% 100%, 7% 45%, 1% 34%, 0 23%, 3% 13%, 11% 5%, 22% 1%, 50% 0, 78% 1%, 89% 5%, 97% 13%, 100% 23%, 99% 34%, 93% 45%);
+      filter: drop-shadow(0 1px 2px rgba(0,0,0,.55));
+    }
+    .gpx-custom-marker i {
+      display: block;
+      margin-top: 8px;
+      color: #fff;
+      font-size: 14px;
+      line-height: 20px;
+      text-align: center;
+      text-shadow: 0 1px 1px rgba(0,0,0,.45);
+    }
+  `;
+  document.head.appendChild(style);
+}
+
 function makeIcon(f, w) {
+  const customCss = w && (w.colorCss || w.gpxColorCss);
+  if (customCss) {
+    ensureCustomMarkerStyles();
+    return L.divIcon({
+      className: 'gpx-custom-marker-wrapper',
+      html: '<div class="gpx-custom-marker" style="background-color:' +
+        customCss + '"><i class="fa fa-' + iconName(w.sym) + '"></i></div>',
+      iconSize: [32, 42],
+      iconAnchor: [16, 41],
+      popupAnchor: [0, -38],
+      tooltipAnchor: [1, -34]
+    });
+  }
+
   return L.AwesomeMarkers.icon({
     icon: iconName(w.sym), prefix: 'fa',
     markerColor: markerColor(f, w), iconColor: 'white',
@@ -186,6 +250,128 @@ function updateLegend() {
     row.append(i, ' ' + (k || 'No symbol') + ' (' + counts[k] + ')');
     el.appendChild(row);
   });
+
+  const tools = document.createElement('div');
+  tools.style.marginTop = '7px';
+  const renameButton = document.createElement('button');
+  renameButton.type = 'button';
+  renameButton.textContent = 'Zoek / vervang symbolen';
+  renameButton.style.cssText = 'font-size:11px;padding:4px 6px;cursor:pointer;';
+  renameButton.addEventListener('click', openSymbolRename);
+  tools.appendChild(renameButton);
+  el.appendChild(tools);
+}
+
+
+/* ---------- Symbolen zoeken en batchgewijs hernoemen ---------- */
+function getSymbolCounts() {
+  const counts = {};
+  files.forEach(f => (f.wpts || []).forEach(w => {
+    const symbol = String(w.sym || '').trim();
+    counts[symbol] = (counts[symbol] || 0) + 1;
+  }));
+  return counts;
+}
+
+function openSymbolRename() {
+  if (!Object.keys(getSymbolCounts()).length) return;
+  if (document.getElementById('symbolRenameOverlay')) return;
+
+  const overlay = document.createElement('div');
+  overlay.id = 'symbolRenameOverlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:3000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:15px;';
+
+  const box = document.createElement('div');
+  box.style.cssText = 'background:#fff;color:#222;width:min(420px,100%);padding:18px;border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.3);font:14px Arial,sans-serif;';
+
+  const heading = document.createElement('h3');
+  heading.textContent = 'Search and replace waypoint symbols';
+  heading.style.margin = '0 0 14px';
+  box.appendChild(heading);
+
+  const makeField = (labelText, id, placeholder) => {
+    const label = document.createElement('label');
+    label.textContent = labelText;
+    label.style.cssText = 'display:block;font-weight:bold;margin:10px 0 5px;';
+    const input = document.createElement('input');
+    input.id = id;
+    input.type = 'text';
+    input.placeholder = placeholder;
+    input.autocomplete = 'off';
+    input.style.cssText = 'box-sizing:border-box;width:100%;padding:8px;border:1px solid #aaa;border-radius:4px;';
+    box.append(label, input);
+    return input;
+  };
+
+  const from = makeField('Current symbol name', 'symbolRenameFrom', 'e.g., Bar');
+  const to = makeField('New symbol name', 'symbolRenameTo', 'e.g., Cafe');
+  const list = document.createElement('datalist');
+  list.id = 'symbolRenameOptions';
+  Object.keys(getSymbolCounts()).sort((a,b) => a.localeCompare(b, undefined, {sensitivity:'base'})).forEach(name => {
+    if (name) list.appendChild(new Option(name));
+  });
+  from.setAttribute('list', list.id);
+  to.setAttribute('list', 'symList');
+  box.appendChild(list);
+
+  const status = document.createElement('div');
+  status.setAttribute('aria-live', 'polite');
+  status.style.cssText = 'margin:12px 0;color:#444;min-height:18px;';
+  const updateCount = () => {
+    const query = from.value.trim().toLocaleLowerCase();
+    if (!query) { status.textContent = 'Pick or type the current symbol name.'; return; }
+    const count = Object.entries(getSymbolCounts()).reduce((sum, entry) =>
+      sum + (entry[0].toLocaleLowerCase() === query ? entry[1] : 0), 0);
+    status.textContent = count + ' waypoint(s) found with exactly this symbol name.';
+  };
+  from.addEventListener('input', updateCount);
+
+  const buttons = document.createElement('div');
+  buttons.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:14px;';
+  const cancel = document.createElement('button');
+  cancel.type = 'button'; cancel.textContent = 'Cancel';
+  const apply = document.createElement('button');
+  apply.type = 'button'; apply.textContent = 'Replace';
+  apply.style.cssText = 'font-weight:bold;';
+  const close = () => overlay.remove();
+  cancel.addEventListener('click', close);
+  overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
+  apply.addEventListener('click', () => {
+    const oldName = from.value.trim();
+    const newName = to.value.trim();
+    if (!oldName) { status.textContent = 'Please enter the current symbol name.'; return; }
+    if (!newName) { status.textContent = 'Please enter the new symbol name.'; return; }
+    if (oldName.toLocaleLowerCase() === newName.toLocaleLowerCase()) {
+      status.textContent = 'The old and new symbol names are the same.'; return;
+    }
+
+    let changed = 0;
+    files.forEach(f => (f.wpts || []).forEach(w => {
+      if (String(w.sym || '').trim().toLocaleLowerCase() === oldName.toLocaleLowerCase()) {
+        w.sym = newName;
+        changed++;
+      }
+    }));
+
+    if (!changed) { status.textContent = 'No waypoints found with this symbol name.'; return; }
+
+    // Registreer een nieuw symbool zodat de editor-suggesties en kaarticonen
+    // dezelfde naam kennen. Een bestaand symbool behoudt zijn eigen icoon.
+    if (!SYMBOL_ICON[newName.toLocaleLowerCase()]) registerSymbol(newName, DEFAULT_ICON);
+    files.forEach(draw);
+    renderList();
+    save();
+    if (selected) fillForm(selected.w);
+    close();
+    msg(changed + ' waypoint(s) changed: ' + oldName + ' → ' + newName + '.');
+  });
+
+  buttons.append(cancel, apply);
+  box.append(status, buttons);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  updateCount();
+  from.focus();
 }
 
 
@@ -205,6 +391,41 @@ function childText(el, name) {
 }
 function descendants(el, name) {
   return Array.from(el.getElementsByTagName('*')).filter(e => e.localName === name);
+}
+
+// Lees de niet-standaard xsi:gpx-kleurconventie die in sommige GPX-bestanden
+// wordt gebruikt. Acht cijfers worden geïnterpreteerd als #AARRGGBB.
+function readGpxWaypointColor(wpt) {
+  const XSI_NS = 'http://www.w3.org/2001/XMLSchema-instance';
+  const gpxNodes = Array.from(wpt.getElementsByTagNameNS(XSI_NS, 'gpx'));
+
+  for (const gpxNode of gpxNodes) {
+    const colorNode = Array.from(gpxNode.children)
+      .find(node => node.localName === 'color');
+    if (!colorNode) continue;
+
+    const raw = colorNode.textContent.trim().toUpperCase();
+    let match = raw.match(/^#?([0-9A-F]{6})$/);
+    if (match) {
+      return { raw: '#' + match[1], css: '#' + match[1] };
+    }
+
+    match = raw.match(/^#?([0-9A-F]{8})$/);
+    if (match) {
+      const value = match[1];
+      const alpha = parseInt(value.slice(0, 2), 16) / 255;
+      const red = parseInt(value.slice(2, 4), 16);
+      const green = parseInt(value.slice(4, 6), 16);
+      const blue = parseInt(value.slice(6, 8), 16);
+      const css = alpha >= 1
+        ? '#' + value.slice(2, 8)
+        : 'rgba(' + red + ',' + green + ',' + blue + ',' +
+          Number(alpha.toFixed(3)) + ')';
+      return { raw: '#' + value, css };
+    }
+  }
+
+  return { raw: '', css: '' };
 }
 
 function parseGpx(text) {
@@ -233,6 +454,7 @@ function parseGpx(text) {
     ].filter(Boolean).join(', ');
 
     const proximityText = first(w, 'Proximity');
+    const gpxColor = readGpxWaypointColor(w);
 
     return {
       lat: parseFloat(w.getAttribute('lat')),
@@ -250,6 +472,10 @@ function parseGpx(text) {
       phone: first(w, 'PhoneNumber'),
       email: first(w, 'Email'),
       addr,
+
+      // Kleur uit de xsi:gpx-extensie (indien aanwezig)
+      gpxColor: gpxColor.raw,
+      gpxColorCss: gpxColor.css,
 
       // Garmin waypoint extensions
       displayMode: first(w, 'DisplayMode'),
@@ -610,7 +836,8 @@ function copyWaypointToNewLayer(sourceFile, sourceWaypoint, newName) {
 function draw(f) {
   if (f.group) f.group.remove();
 
-  f.group = L.featureGroup().addTo(map);
+  f.group = L.featureGroup();
+  if (!f.hidden) f.group.addTo(map);   // hidden layers are drawn but not shown
 
   // Tracks
   (f.lines || []).forEach(l => {
@@ -692,9 +919,41 @@ function draw(f) {
   });
 }
 
+/* ---------- Layers on/off (handy while editing) ---------- */
+function setFileVisible(f, on, quiet) {
+  f.hidden = !on;
+  if (f.group) { if (on) f.group.addTo(map); else f.group.remove(); }
+  if (!on && selected && selected.f === f) deselect();
+  if (!quiet) { renderList(); save(); }
+}
+function setAllVisible(on) {
+  files.forEach(f => setFileVisible(f, on, true));
+  renderList(); save();
+}
+function showOnly(f) {
+  files.forEach(g => setFileVisible(g, g === f, true));
+  renderList(); save();
+}
+
 function renderList() {
   const ul = $('list');
   ul.innerHTML = '';
+
+  let tools = $('layerTools');
+  if (!tools) {
+    tools = document.createElement('div');
+    tools.id = 'layerTools';
+    tools.className = 'layer-tools';
+    const showAll = document.createElement('a');
+    showAll.textContent = 'Show all';
+    showAll.onclick = () => setAllVisible(true);
+    const hideAll = document.createElement('a');
+    hideAll.textContent = 'Hide all';
+    hideAll.onclick = () => setAllVisible(false);
+    tools.append(showAll, hideAll);
+    ul.parentNode.insertBefore(tools, ul);
+  }
+  tools.hidden = files.length === 0;
   files.forEach((f, i) => {
     const li = document.createElement('li');
     const dot = document.createElement('span');
@@ -716,7 +975,15 @@ function renderList() {
     rm.onclick = () => { if (selected && selected.f === f) deselect(); f.group && f.group.remove(); files.splice(i, 1); renderList(); save(); };
     nm.onclick = () => f.group && map.fitBounds(f.group.getBounds().pad(.1));
     nm.style.cursor = 'pointer';
-    li.append(dot, nm, ct, rm);
+    const vis = document.createElement('input');
+    vis.type = 'checkbox'; vis.className = 'vis'; vis.checked = !f.hidden;
+    vis.title = 'Show / hide this layer';
+    vis.onchange = () => setFileVisible(f, vis.checked);
+    const only = document.createElement('button');
+    only.className = 'rm'; only.textContent = '◎'; only.title = 'Show only this layer';
+    only.onclick = () => showOnly(f);
+    if (f.hidden) li.classList.add('off');
+    li.append(vis, dot, nm, ct, only, rm);
     ul.appendChild(li);
   });
   $('clear').hidden = files.length === 0;
@@ -727,7 +994,7 @@ function renderList() {
 }
 
 function fitAll() {
-  const g = L.featureGroup(files.map(f => f.group).filter(Boolean));
+  const g = L.featureGroup(files.filter(f => !f.hidden).map(f => f.group).filter(Boolean));
   if (g.getLayers().length) map.fitBounds(g.getBounds().pad(.1));
 }
 
@@ -807,7 +1074,18 @@ window.GpxMap = {
   addWaypointFile,
   removeFile,
 
+    // Voeg waypoints toe aan een bestaande laag (gebruikt door poi-select.js)
+  addWaypointsToFile: (f, wpts) => {
+    if (!files.includes(f)) return;
+    notifyWaypointsAdded(wpts, 'plugin');
+    f.wpts.push(...wpts);
+    draw(f);
+    renderList();
+    save();
+  },
+
   getFiles: () => files,
+  setLayerVisible: (f, on) => { if (files.includes(f)) setFileVisible(f, on); },
   map: map,
 
   onChange: fn => {
@@ -820,7 +1098,15 @@ window.GpxMap = {
   },
 
   // Beschikbare markerkleuren ophalen
-  getPinColors: () => PIN_COLORS.map(c => c[0])
+  getPinColors: () => PIN_COLORS.map(c => c[0]),
+
+  // Kleurregels opnieuw toepassen op alle reeds geladen bestanden.
+  refreshWaypoints: () => {
+    files.forEach(f => notifyWaypointsAdded(f.wpts, 'refresh'));
+    files.forEach(f => draw(f));
+    save();
+  }
+  
 };
 
 function addFile(name, text) {
@@ -868,12 +1154,13 @@ function save() {
   try {
     if ($('persist').checked) {
       localStorage.setItem(KEY, JSON.stringify(
-  files.map(({ name, color, wpts, lines, routes }) => ({
+  files.map(({ name, color, wpts, lines, routes, hidden }) => ({
     name,
     color,
     wpts,
     lines,
-    routes: routes || []
+    routes: routes || [],
+    hidden: !!hidden
   }))
 ));
       localStorage.setItem(KEY + ':on', '1');
@@ -1006,11 +1293,16 @@ function buildGpx() {
    const hasContact =
      !!w.phone || !!w.email;
 
+   const gpxColor = String(w.gpxColor || '').trim().toUpperCase();
+   const hasGpxColor = /^#[0-9A-F]{6}$/.test(gpxColor) ||
+                       /^#[0-9A-F]{8}$/.test(gpxColor);
+
    const hasExtensions =
      hasProximity ||
      hasDisplayMode ||
      hasAddr ||
-     hasContact;
+     hasContact ||
+     hasGpxColor;
 
    // ==================================================
    // Garmin extensions
@@ -1020,6 +1312,17 @@ function buildGpx() {
    if (hasExtensions) {
 
      g += '    <extensions>\n';
+
+     // Kleurconventie xsi:gpx/color. Gebruik de actuele waypointkleur,
+     // inclusief een eventuele kleur die in de POI-editor is gewijzigd.
+     if (hasGpxColor) {
+       const colorValue = gpxColor.length === 7
+         ? '#FF' + gpxColor.slice(1)
+         : gpxColor;
+       g += '      <xsi:gpx>\n';
+       g += '        <color>' + colorValue + '</color>\n';
+       g += '      </xsi:gpx>\n';
+     }
 
      // Functie om een volledige Garmin WaypointExtension
      // op te bouwen met de opgegeven namespace.
@@ -1232,51 +1535,70 @@ let mapAction = null;      // null | 'add' | 'move'
 const FIELDS = [
   { k: 'name',    l: 'Name' },
   { k: 'desc',    l: 'Description', area: true },
-  { k: 'sym',     l: 'Symbol' },
-  { k: 'lat',     l: 'Latitude' },
-  { k: 'lon',     l: 'Longitude' },
-  { k: 'ele',     l: 'Elevation' },
-  { k: 'proximity', l: 'Proximity (m)' },
-  { k: 'street1', l: 'Street1' },
-  { k: 'street2', l: 'Street2' },
-  { k: 'postal',  l: 'Postalcode' },
-  { k: 'city',    l: 'City' },
-  { k: 'country', l: 'Country' },
-  { k: 'phone',   l: 'Phone' },
-  { k: 'email',   l: 'Email' }
+  { k: 'sym',     l: 'Symbol', half: true },
+  { k: 'lat',     l: 'Latitude', half: true },
+  { k: 'lon',     l: 'Longitude', half: true },
+  { k: 'ele',     l: 'Elevation', half: true },
+  { k: 'proximity', l: 'Proximity (m)', half: true },
+  { k: 'street1', l: 'Street1', addr: true },
+  { k: 'street2', l: 'Street2', addr: true },
+  { k: 'postal',  l: 'Postalcode', addr: true, half: true },
+  { k: 'country', l: 'Country', addr: true, half: true },
+  { k: 'city',    l: 'City', addr: true },
+  { k: 'phone',   l: 'Phone', addr: true },
+  { k: 'email',   l: 'Email', addr: true }
 ];
 
 const selMark = L.circleMarker([0, 0], { radius: 10, color: '#f9ab00', weight: 3, fill: false, interactive: false });
 
 function buildForm() {
   const box = $('edFields');
+  box.innerHTML = '';
+
+  const grid = document.createElement('div');
+  grid.className = 'ed-grid';
+
+  const more = document.createElement('details');
+  more.id = 'edAddrBox';
+  more.className = 'ed-more';
+  const sum = document.createElement('summary');
+  sum.textContent = 'Address & contact';
+  const addrGrid = document.createElement('div');
+  addrGrid.className = 'ed-grid';
+  more.append(sum, addrGrid);
+
+  const makeColor = () => {
+    const clab = document.createElement('label');
+    clab.className = 'half';
+    clab.textContent = 'Pin color';
+    const csel = document.createElement('select');
+    csel.id = 'ed_color';
+    csel.add(new Option('(color of the file)', ''));
+    PIN_COLORS.forEach(([v, l]) => csel.add(new Option(l, v)));
+    clab.appendChild(csel);
+    return clab;
+  };
+
   FIELDS.forEach(fd => {
     const lab = document.createElement('label');
+    lab.className = fd.half ? 'half' : 'full';
     lab.textContent = fd.l;
     const inp = document.createElement(fd.area ? 'textarea' : 'input');
     if (fd.area) {
       inp.rows = 2;
     } else {
       inp.type = fd.k === 'proximity' ? 'number' : 'text';
-
-      if (fd.k === 'proximity') {
-        inp.min = 0;
-        inp.step = 1;
-      }
-}
+      if (fd.k === 'proximity') { inp.min = 0; inp.step = 1; }
+    }
     inp.id = 'ed_' + fd.k;
     if (fd.k === 'sym') inp.setAttribute('list', 'symList');
     lab.appendChild(inp);
-    box.appendChild(lab);
+    (fd.addr ? addrGrid : grid).appendChild(lab);
+    if (fd.k === 'sym') grid.appendChild(makeColor());   // pin color next to the symbol
   });
-  const clab = document.createElement('label');
-  clab.textContent = 'Pin color';
-  const csel = document.createElement('select');
-  csel.id = 'ed_color';
-  csel.add(new Option('(color of the file)', ''));
-  PIN_COLORS.forEach(([v, l]) => csel.add(new Option(l, v)));
-  clab.appendChild(csel);
-  box.appendChild(clab);
+
+  box.append(grid, more);
+
   const dl = document.createElement('datalist');
   dl.id = 'symList';
   SYMBOLS.forEach(([n]) => dl.appendChild(new Option(n)));
@@ -1291,7 +1613,20 @@ function getVal(w, k) {
 
 function fillForm(w) {
   FIELDS.forEach(fd => { $('ed_' + fd.k).value = getVal(w, fd.k); });
-  $('ed_color').value = PIN_COLORS.some(c => c[0] === w.color) ? w.color : '';
+
+  const colorSelect = $('ed_color');
+  const importedOption = Array.from(colorSelect.options)
+    .find(option => option.value === '__gpx__');
+  if (importedOption) importedOption.remove();
+
+  if (PIN_COLORS.some(c => c[0] === w.color)) {
+    colorSelect.value = w.color;
+  } else if (w.gpxColor) {
+    colorSelect.add(new Option('Keep current GPX color', '__gpx__'));
+    colorSelect.value = '__gpx__';
+  } else {
+    colorSelect.value = '';
+  }
 }
 
 function makeAddr(w) {
@@ -1364,7 +1699,32 @@ function applyForm() {
   w.streets = [v('street1'), v('street2')].filter(Boolean);
   w.postal = v('postal'); w.city = v('city'); w.country = v('country');
   w.phone = v('phone'); w.email = v('email');
-  w.color = $('ed_color').value;
+
+  // De gekozen editor-kleur wordt de nieuwe leidende GPX-kleur.
+  // '__gpx__' betekent: de bestaande (eventueel zelf geïmporteerde)
+  // GPX-kleur ongewijzigd behouden.
+  const selectedColor = $('ed_color').value;
+  if (selectedColor !== '__gpx__') {
+    if (selectedColor && PIN_COLOR_HEX[selectedColor]) {
+      const css = PIN_COLOR_HEX[selectedColor];
+      w.gpxColor = cssColorToArgb(css);
+      w.gpxColorCss = css;
+      w.colorCss = css;
+      w.color = selectedColor;
+    } else {
+      // Terug naar de kleur van de laag: expliciete GPX-/pin-kleur wissen.
+      delete w.gpxColor;
+      delete w.gpxColorCss;
+      delete w.colorCss;
+      delete w.color;
+    }
+  }
+
+  // Een handmatige editor-save mag niet later als automatische
+  // symboolkleur worden verwijderd of overschreven.
+  delete w._poiAutoColor;
+  delete w._poiAutoColorCss;
+
   w.addr = makeAddr(w);
 
   draw(selected.f);
@@ -1436,6 +1796,7 @@ function onMapClickEdit(e) {
       f = { name: 'New points.gpx', color: COLORS[files.length % COLORS.length], wpts: [], lines: [], routes:[], group: null };
       files.push(f);
     }
+    if (f.hidden) setFileVisible(f, true, true);
     const w = { lat, lon, ele: 0, name: 'New point', desc: '', sym: '', streets: [], postal: '', city: '', country: '', phone: '', email: '', addr: '' };
     f.wpts.push(w);
     draw(f);
@@ -1485,6 +1846,7 @@ async function addressFromPosition() {
     $('ed_postal').value = a.postcode || '';
     $('ed_city').value = city;
     $('ed_country').value = (a.country_code || '').toUpperCase();
+    $('edAddrBox').open = true;
     edMsg('Address filled in. Click Save to store it.');
   } catch (e) {
     edMsg('Failed to look up address: ' + e.message, true);
