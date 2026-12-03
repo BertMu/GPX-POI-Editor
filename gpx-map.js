@@ -205,9 +205,22 @@ function ensureCustomMarkerStyles() {
   document.head.appendChild(style);
 }
 
+// Naam van het palet-kleur waarvan de CSS-kleur gelijk is aan de gegeven kleur ('' als er geen is)
+function paletteNameForCss(css) {
+  const c = String(css || '').trim().toLowerCase();
+  return Object.keys(PIN_COLOR_HEX).find(k => PIN_COLOR_HEX[k].toLowerCase() === c) || '';
+}
+
 function makeIcon(f, w) {
   const customCss = w && (w.colorCss || w.gpxColorCss);
-  if (customCss) {
+
+  // Een kleur uit het palet (ook als die uit een GPX-bestand komt) gebruikt dezelfde
+  // marker-vorm als alle andere punten. Alleen echt vreemde kleuren krijgen een eigen icoon.
+  const paletteColor = w && (
+    (w.color && PIN_COLORS.some(c => c[0] === w.color)) ? w.color : paletteNameForCss(customCss)
+  );
+
+  if (customCss && !paletteColor) {
     ensureCustomMarkerStyles();
     return L.divIcon({
       className: 'gpx-custom-marker-wrapper',
@@ -222,7 +235,7 @@ function makeIcon(f, w) {
 
   return L.AwesomeMarkers.icon({
     icon: iconName(w.sym), prefix: 'fa',
-    markerColor: markerColor(f, w), iconColor: 'white',
+    markerColor: paletteColor || markerColor(f, w), iconColor: 'white',
     tooltipAnchor: [1, -34]
   });
 }
@@ -255,7 +268,7 @@ function updateLegend() {
   tools.style.marginTop = '7px';
   const renameButton = document.createElement('button');
   renameButton.type = 'button';
-  renameButton.textContent = 'Search / Replace symbol';
+  renameButton.textContent = 'Search / replace symbols';
   renameButton.style.cssText = 'font-size:11px;padding:4px 6px;cursor:pointer;';
   renameButton.addEventListener('click', openSymbolRename);
   tools.appendChild(renameButton);
@@ -580,45 +593,69 @@ function popupHtml(w, sourceFile) {
     add('div', 'Route point: ' + w.pointType);
   }
 
-  // Kopieerknop alleen voor gewone POI's
+  // Compacte actieknoppen (Copy / Move) alleen voor gewone POI's
   if (sourceFile && sourceFile.wpts.includes(w)) {
-    const btn = document.createElement('button');
+    ensurePopupStyles();
 
-    btn.type = 'button';
-    btn.textContent = '📋 Copy to Layer…';
-    btn.style.cssText =
-      'display:block;margin-top:10px;padding:6px 10px;' +
-      'cursor:pointer;border:1px solid #aaa;border-radius:4px;' +
-      'background:#f5f5f5;';
+    const bar = document.createElement('div');
+    bar.className = 'pp-actions';
 
-    btn.addEventListener('click', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      showCopyDialog(sourceFile, w);
+    const addAction = (icon, label, title, handler, extraClass) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pp-btn' + (extraClass ? ' ' + extraClass : '');
+      btn.title = title;
+
+      const i = document.createElement('i');
+      i.className = 'fa fa-' + icon;
+      btn.append(i, ' ' + label);
+
+      btn.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        handler();
+      });
+      bar.appendChild(btn);
+    };
+
+    addAction('pencil', 'Edit', 'Edit this POI', () => {
+      map.closePopup();
+      if (!editMode) setEdit(true);          // open the edit sidebar
+      selectPoint(sourceFile, w);
     });
+    addAction('clone', 'Copy', 'Copy to layer…', () => showCopyDialog(sourceFile, w));
+    addAction('arrows', 'Move', 'Move POI', () => startPopupMove(sourceFile, w));
+    addAction('trash', 'Delete', 'Delete this POI', () => {
+      if (!confirm('Delete this point?')) return;
+      if (!files.includes(sourceFile) || !sourceFile.wpts.includes(w)) return;
+      map.closePopup();
+      if (selected && selected.w === w) deselect();
+      sourceFile.wpts.splice(sourceFile.wpts.indexOf(w), 1);
+      draw(sourceFile);
+      renderList();
+      save();
+    }, 'pp-del');
 
-    div.appendChild(btn);
-  }
-  // Verplaatsknop alleen voor gewone POI's
-  if (sourceFile && sourceFile.wpts.includes(w)) {
-    const btnMove = document.createElement('button');
-
-    btnMove.type = 'button';
-    btnMove.textContent = '📍 Move POI';
-    btnMove.style.cssText =
-      'display:block;margin-top:6px;padding:6px 10px;' +
-      'cursor:pointer;border:1px solid #aaa;border-radius:4px;' +
-      'background:#f5f5f5;';
-
-    btnMove.addEventListener('click', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      startPopupMove(sourceFile, w);
-    });
-
-    div.appendChild(btnMove);
+    div.appendChild(bar);
   }
   return div;
+}
+
+// Stijl van de compacte popup-knoppen (eenmalig in de pagina gezet)
+function ensurePopupStyles() {
+  if (document.getElementById('gpx-popup-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'gpx-popup-styles';
+  style.textContent = `
+    .pp-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid #e3e7eb; }
+    .pp-btn { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; font: 12px/1.5 Arial, Helvetica, sans-serif;
+              color: #333; background: #fff; border: 1px solid #d0d5dc; border-radius: 5px; cursor: pointer; }
+    .pp-btn:hover { background: #eef3fb; border-color: #1a73e8; }
+    .pp-btn i { color: #1a73e8; font-size: 12px; }
+    .pp-del { margin-left: auto; color: #b3261e; border-color: #e3b8b4; }
+    .pp-del i { color: #b3261e; }
+    .pp-del:hover { background: #fdecea; border-color: #b3261e; }`;
+  document.head.appendChild(style);
 }
 
 /* =====================================================
@@ -837,7 +874,7 @@ function draw(f) {
   if (f.group) f.group.remove();
 
   f.group = L.featureGroup();
-  if (!f.hidden) f.group.addTo(map);   // hidden layers are drawn but not shown
+  if (!f.hidden) f.group.addTo(map);      // hidden layers stay off the map after a redraw
 
   // Tracks
   (f.lines || []).forEach(l => {
@@ -855,7 +892,7 @@ function draw(f) {
     })
       .bindPopup(() => popupHtml(w, f), {
         minWidth: 200,
-        maxWidth: 400,
+        maxWidth: 520,
         autoPan: true     })
       .bindTooltip(() => w.name || '', {
         direction: 'top'
@@ -908,52 +945,28 @@ function draw(f) {
       marker
         .bindPopup(() => popupHtml(p), {
           minWidth: 200,
-          maxWidth: 400,
+          maxWidth: 520,
           autoPan: true
         })
         .bindTooltip(() => p.name || p.pointType || '', {
           direction: 'top'
         })
         .addTo(f.group);
+
+      // In de bewerkmodus kan een routepunt (via / shaping) net als een POI worden bewerkt
+      marker.on('click', () => {
+        if (editMode) {
+          marker.closePopup();
+          selectPoint(f, p);
+        }
+      });
     });
   });
-}
-
-/* ---------- Layers on/off (handy while editing) ---------- */
-function setFileVisible(f, on, quiet) {
-  f.hidden = !on;
-  if (f.group) { if (on) f.group.addTo(map); else f.group.remove(); }
-  if (!on && selected && selected.f === f) deselect();
-  if (!quiet) { renderList(); save(); }
-}
-function setAllVisible(on) {
-  files.forEach(f => setFileVisible(f, on, true));
-  renderList(); save();
-}
-function showOnly(f) {
-  files.forEach(g => setFileVisible(g, g === f, true));
-  renderList(); save();
 }
 
 function renderList() {
   const ul = $('list');
   ul.innerHTML = '';
-
-  let tools = $('layerTools');
-  if (!tools) {
-    tools = document.createElement('div');
-    tools.id = 'layerTools';
-    tools.className = 'layer-tools';
-    const showAll = document.createElement('a');
-    showAll.textContent = 'Show all';
-    showAll.onclick = () => setAllVisible(true);
-    const hideAll = document.createElement('a');
-    hideAll.textContent = 'Hide all';
-    hideAll.onclick = () => setAllVisible(false);
-    tools.append(showAll, hideAll);
-    ul.parentNode.insertBefore(tools, ul);
-  }
-  tools.hidden = files.length === 0;
   files.forEach((f, i) => {
     const li = document.createElement('li');
     const dot = document.createElement('span');
@@ -975,17 +988,27 @@ function renderList() {
     rm.onclick = () => { if (selected && selected.f === f) deselect(); f.group && f.group.remove(); files.splice(i, 1); renderList(); save(); };
     nm.onclick = () => f.group && map.fitBounds(f.group.getBounds().pad(.1));
     nm.style.cursor = 'pointer';
-    const vis = document.createElement('input');
-    vis.type = 'checkbox'; vis.className = 'vis'; vis.checked = !f.hidden;
-    vis.title = 'Show / hide this layer';
-    vis.onchange = () => setFileVisible(f, vis.checked);
-    const only = document.createElement('button');
-    only.className = 'rm'; only.textContent = '◎'; only.title = 'Show only this layer';
-    only.onclick = () => showOnly(f);
-    if (f.hidden) li.classList.add('off');
-    li.append(vis, dot, nm, ct, only, rm);
+    li.classList.toggle('off', !!f.hidden);
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.className = 'lv'; cb.checked = !f.hidden;
+    cb.title = 'Show / hide this layer';
+    cb.onchange = () => { setLayerVisible(f, cb.checked); li.classList.toggle('off', !cb.checked); save(); };
+
+    const zm = document.createElement('button');
+    zm.type = 'button'; zm.className = 'zm'; zm.textContent = '\u25CE'; zm.title = 'Zoom to this layer';
+    zm.onclick = () => {
+      if (!f.group) return;
+      if (f.hidden) { setLayerVisible(f, true); cb.checked = true; li.classList.remove('off'); save(); }
+      map.fitBounds(f.group.getBounds().pad(.1));
+    };
+
+    li.append(cb, dot, nm, ct, zm, rm);
     ul.appendChild(li);
   });
+  ensureLayerTools();
+  $('layerTools').hidden = files.length === 0;
+  updateSidebar();
   $('clear').hidden = files.length === 0;
   $('export').hidden = files.length === 0;
   fillTargets();
@@ -993,8 +1016,78 @@ function renderList() {
   changeHooks.forEach(fn => { try { fn(); } catch (e) { console.error(e); } });
 }
 
+/* ---------- Lagen aan/uit zetten ---------- */
+function setLayerVisible(f, on) {
+  if (!files.includes(f)) return;
+  f.hidden = !on;
+  if (!f.group) return;
+  if (on) {
+    if (!map.hasLayer(f.group)) f.group.addTo(map);
+  } else {
+    if (selected && selected.f === f) deselect();
+    map.removeLayer(f.group);
+  }
+}
+
+function ensureLayerTools() {
+  if (document.getElementById('layerTools')) return;
+
+  const style = document.createElement('style');
+  style.textContent = `
+    #layerTools { margin-top: 10px; font-size: 13px; }
+    #layerTools a { color: #1a73e8; cursor: pointer; margin-right: 12px; text-decoration: none; }
+    #layerTools a:hover { text-decoration: underline; }
+    #list li.off .nm, #list li.off .ct { opacity: .45; }
+    #list .lv { margin: 0; cursor: pointer; }
+    #list .zm { padding: 1px 6px; line-height: 1.2; }`;
+  document.head.appendChild(style);
+
+  const box = document.createElement('div');
+  box.id = 'layerTools';
+  const all = (on) => () => {
+    files.forEach(f => setLayerVisible(f, on));
+    renderList();
+    save();
+  };
+  [['Show all', true], ['Hide all', false]].forEach(([label, on]) => {
+    const a = document.createElement('a');
+    a.textContent = label;
+    a.addEventListener('click', all(on));
+    box.appendChild(a);
+  });
+  const ul = $('list');
+  ul.parentNode.insertBefore(box, ul);
+}
+
+/* ---------- Zijbalk: eerste scherm = lijst met via/shaping points, tree + formulier = bewerkmodus ---------- */
+function ensureSidebarStyles() {
+  if (document.getElementById('gpx-sidebar-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'gpx-sidebar-styles';
+  style.textContent = `
+    body.has-route:not(.editing) #editor { display: block; }
+    body:not(.editing) #editor h2,
+    body:not(.editing) #editor .ed-bar,
+    body:not(.editing) #editor #edHint,
+    body:not(.editing) #editor #edForm,
+    body:not(.editing) #editor #edMsg { display: none !important; }`;
+  document.head.appendChild(style);
+}
+
+function updateSidebar() {
+  try {
+    ensureSidebarStyles();
+    const has = files.some(f => (f.routes || []).some(r => r.points.some(p => p.viaPoint || p.shapingPoint)));
+    const was = document.body.classList.contains('has-route');
+    document.body.classList.toggle('has-route', has);
+    if (has !== was) map.invalidateSize({ animate: false, pan: false });   // map got narrower/wider
+  } catch (e) {
+    console.error('Sidebar update failed:', e);      // never stop the loading of a file because of this
+  }
+}
+
 function fitAll() {
-  const g = L.featureGroup(files.filter(f => !f.hidden).map(f => f.group).filter(Boolean));
+  const g = L.featureGroup(files.map(f => f.group).filter(Boolean));
   if (g.getLayers().length) map.fitBounds(g.getBounds().pad(.1));
 }
 
@@ -1069,6 +1162,9 @@ function removeFile(f) {
 
 window.GpxMap = {
   registerFormat,
+  selectPoint,   // used by poi-tree.js
+  deselect,      // used by poi-tree.js
+  setLayerVisible,
   makeWpt,
   registerSymbol,
   addWaypointFile,
@@ -1085,7 +1181,6 @@ window.GpxMap = {
   },
 
   getFiles: () => files,
-  setLayerVisible: (f, on) => { if (files.includes(f)) setFileVisible(f, on); },
   map: map,
 
   onChange: fn => {
@@ -1535,69 +1630,63 @@ let mapAction = null;      // null | 'add' | 'move'
 const FIELDS = [
   { k: 'name',    l: 'Name' },
   { k: 'desc',    l: 'Description', area: true },
-  { k: 'sym',     l: 'Symbol', half: true },
-  { k: 'lat',     l: 'Latitude', half: true },
-  { k: 'lon',     l: 'Longitude', half: true },
-  { k: 'ele',     l: 'Elevation', half: true },
-  { k: 'proximity', l: 'Proximity (m)', half: true },
-  { k: 'street1', l: 'Street1', addr: true },
-  { k: 'street2', l: 'Street2', addr: true },
-  { k: 'postal',  l: 'Postalcode', addr: true, half: true },
-  { k: 'country', l: 'Country', addr: true, half: true },
-  { k: 'city',    l: 'City', addr: true },
-  { k: 'phone',   l: 'Phone', addr: true },
-  { k: 'email',   l: 'Email', addr: true }
+  { k: 'sym',     l: 'Symbol' },
+  { k: 'lat',     l: 'Latitude' },
+  { k: 'lon',     l: 'Longitude' },
+  { k: 'ele',     l: 'Elevation' },
+  { k: 'proximity', l: 'Proximity (m)' },
+  { k: 'street1', l: 'Street1' },
+  { k: 'street2', l: 'Street2' },
+  { k: 'postal',  l: 'Postalcode' },
+  { k: 'city',    l: 'City' },
+  { k: 'country', l: 'Country' },
+  { k: 'phone',   l: 'Phone' },
+  { k: 'email',   l: 'Email' }
 ];
 
 const selMark = L.circleMarker([0, 0], { radius: 10, color: '#f9ab00', weight: 3, fill: false, interactive: false });
 
 function buildForm() {
   const box = $('edFields');
-  box.innerHTML = '';
-
-  const grid = document.createElement('div');
-  grid.className = 'ed-grid';
-
-  const more = document.createElement('details');
-  more.id = 'edAddrBox';
-  more.className = 'ed-more';
-  const sum = document.createElement('summary');
-  sum.textContent = 'Address & contact';
-  const addrGrid = document.createElement('div');
-  addrGrid.className = 'ed-grid';
-  more.append(sum, addrGrid);
-
-  const makeColor = () => {
-    const clab = document.createElement('label');
-    clab.className = 'half';
-    clab.textContent = 'Pin color';
-    const csel = document.createElement('select');
-    csel.id = 'ed_color';
-    csel.add(new Option('(color of the file)', ''));
-    PIN_COLORS.forEach(([v, l]) => csel.add(new Option(l, v)));
-    clab.appendChild(csel);
-    return clab;
-  };
-
   FIELDS.forEach(fd => {
     const lab = document.createElement('label');
-    lab.className = fd.half ? 'half' : 'full';
     lab.textContent = fd.l;
+    lab.dataset.k = fd.k;
     const inp = document.createElement(fd.area ? 'textarea' : 'input');
     if (fd.area) {
       inp.rows = 2;
     } else {
       inp.type = fd.k === 'proximity' ? 'number' : 'text';
-      if (fd.k === 'proximity') { inp.min = 0; inp.step = 1; }
-    }
+
+      if (fd.k === 'proximity') {
+        inp.min = 0;
+        inp.step = 1;
+      }
+}
     inp.id = 'ed_' + fd.k;
     if (fd.k === 'sym') inp.setAttribute('list', 'symList');
     lab.appendChild(inp);
-    (fd.addr ? addrGrid : grid).appendChild(lab);
-    if (fd.k === 'sym') grid.appendChild(makeColor());   // pin color next to the symbol
+    box.appendChild(lab);
   });
-
-  box.append(grid, more);
+  const clab = document.createElement('label');
+  clab.textContent = 'Pin color';
+  clab.dataset.k = 'color';
+  const csel = document.createElement('select');
+  csel.id = 'ed_color';
+  csel.add(new Option('(color of the file)', ''));
+  PIN_COLORS.forEach(([v, l]) => csel.add(new Option(l, v)));
+  clab.appendChild(csel);
+  box.appendChild(clab);
+  // Alleen voor routepunten: type wijzigen
+  const tlab = document.createElement('label');
+  tlab.textContent = 'Point type';
+  tlab.dataset.k = 'ptype';
+  tlab.style.display = 'none';
+  const tsel = document.createElement('select');
+  tsel.id = 'ed_ptype';
+  [['via', 'Via point'], ['shp', 'Shaping point'], ['pt', 'Route point']].forEach(([v, l]) => tsel.add(new Option(l, v)));
+  tlab.appendChild(tsel);
+  box.appendChild(tlab);
 
   const dl = document.createElement('datalist');
   dl.id = 'symList';
@@ -1611,8 +1700,30 @@ function getVal(w, k) {
   return w[k] === undefined || w[k] === null ? '' : w[k];
 }
 
+// Een routepunt (via / shaping / gewoon) heeft viaPoint/shapingPoint-eigenschappen; een POI niet.
+function isRoutePoint(w) { return !!w && ('viaPoint' in w); }
+
+function setRoutePointType(w, t) {
+  w.viaPoint = t === 'via';
+  w.shapingPoint = t === 'shp';
+  w.pointType = t === 'via' ? 'ViaPoint' : t === 'shp' ? 'ShapingPoint' : '';
+}
+
+// Toon alleen de velden die bij het geselecteerde punt horen
+function adaptFormToPoint(w) {
+  const rp = isRoutePoint(w);
+  const wptOnly = ['sym', 'proximity', 'street1', 'street2', 'postal', 'city', 'country', 'phone', 'email', 'color'];
+  $('edFields').querySelectorAll('label').forEach(l => {
+    const k = l.dataset.k;
+    l.style.display = rp ? (wptOnly.includes(k) ? 'none' : '') : (k === 'ptype' ? 'none' : '');
+  });
+  $('edGeo').style.display = rp ? 'none' : '';
+  if (rp) $('ed_ptype').value = w.viaPoint ? 'via' : w.shapingPoint ? 'shp' : 'pt';
+}
+
 function fillForm(w) {
   FIELDS.forEach(fd => { $('ed_' + fd.k).value = getVal(w, fd.k); });
+  adaptFormToPoint(w);
 
   const colorSelect = $('ed_color');
   const importedOption = Array.from(colorSelect.options)
@@ -1682,6 +1793,19 @@ function applyForm() {
   w.lon = lon;
   w.ele = num(v('ele')) || 0;
 
+  // Routepunt (via / shaping): alleen naam, omschrijving, positie, hoogte en type
+  if (isRoutePoint(w)) {
+    w.name = v('name');
+    w.desc = v('desc');
+    setRoutePointType(w, $('ed_ptype').value);
+    draw(selected.f);
+    renderList();
+    showSel();
+    save();
+    edMsg('Saved.');
+    return;
+  }
+
   // Garmin Proximity
   const proximityText = v('proximity');
   const proximity = proximityText === '' ? null : num(proximityText);
@@ -1738,7 +1862,14 @@ function deletePoint() {
   if (!selected) return;
   if (!confirm('Delete this point?')) return;
   const { f, w } = selected;
-  f.wpts.splice(f.wpts.indexOf(w), 1);
+  if (isRoutePoint(w)) {
+    (f.routes || []).forEach(r => {
+      const i = r.points.indexOf(w);
+      if (i >= 0) r.points.splice(i, 1);
+    });
+  } else {
+    f.wpts.splice(f.wpts.indexOf(w), 1);
+  }
   deselect();
   draw(f);
   renderList();
@@ -1796,7 +1927,6 @@ function onMapClickEdit(e) {
       f = { name: 'New points.gpx', color: COLORS[files.length % COLORS.length], wpts: [], lines: [], routes:[], group: null };
       files.push(f);
     }
-    if (f.hidden) setFileVisible(f, true, true);
     const w = { lat, lon, ele: 0, name: 'New point', desc: '', sym: '', streets: [], postal: '', city: '', country: '', phone: '', email: '', addr: '' };
     f.wpts.push(w);
     draw(f);
@@ -1846,7 +1976,6 @@ async function addressFromPosition() {
     $('ed_postal').value = a.postcode || '';
     $('ed_city').value = city;
     $('ed_country').value = (a.country_code || '').toUpperCase();
-    $('edAddrBox').open = true;
     edMsg('Address filled in. Click Save to store it.');
   } catch (e) {
     edMsg('Failed to look up address: ' + e.message, true);
@@ -1884,6 +2013,13 @@ map.on('click', onMapClickEdit);
 $('edSave').addEventListener('click', applyForm);
 $('edGeo').addEventListener('click', addressFromPosition);
 $('edDel').addEventListener('click', deletePoint);
+$('edCancel').addEventListener('click', () => {
+  // Discard unsaved changes in the form and close it
+  movingPoi = null;
+  setAction(null);
+  edMsg('');
+  deselect();
+});
 $('edMove').addEventListener('click', () => { setAction('move'); edMsg('Click on the map for the new position (Esc = cancel).'); });
 $('edAdd').addEventListener('click', () => { setAction('add'); edMsg('Click on the map to place a new point (Esc = cancel).'); });
 $('edClose').addEventListener('click', () => setEdit(false));

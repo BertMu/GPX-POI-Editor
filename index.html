@@ -1,4 +1,4 @@
-<!
+<!--
 MIT License
 
 Copyright (c) 2026 Bert Muijtstege
@@ -21,37 +21,145 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 -->
-
-
-
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GPX on the map</title>
+<title>GPX POI Editor</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css">
-
 <link rel="stylesheet" href="gpx-map.css">
+<style>
+/* ---------- Dashboard (start page). It lies on top of the map until files are loaded ---------- */
+:root{--brand:#1d5c4a;--on-brand:#fff;--accent:#e8a317;--brand-dark:#154538;--hover:#eef4f1;
+--dbg:#f2f5f3;--card:#fff;--tx:#1b2430;--mut:#5b6675;--bd:#dde3ea}
+#dashView{position:fixed;inset:0;z-index:2500;overflow:auto;background:var(--dbg);color:var(--tx);font:14px/1.45 Arial,Helvetica,sans-serif}
+#dashView *{box-sizing:border-box}
+.d-hide{display:none!important}
+.d-kop{background:var(--brand);color:var(--on-brand)}
+.d-in{max-width:1200px;margin:0 auto;padding:14px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.d-logo{background:#fff;color:var(--brand);font-weight:800;letter-spacing:.06em;padding:6px 10px;border-radius:6px;font-size:15px;display:flex;align-items:center}
+.d-logo img{height:34px;width:auto;display:block}
+.d-kop h1{margin:0;font-size:18px;font-weight:600}.d-kop h1 span{opacity:.7;font-weight:400}
+.d-info{margin-left:auto;display:flex;align-items:center;gap:14px;font-size:12px;opacity:.95;text-align:right}
+.d-line{height:3px;background:var(--accent)}
+#dashView button{font:inherit;padding:7px 12px;border:1px solid var(--bd);border-radius:6px;background:var(--card);color:var(--tx);cursor:pointer}
+#dashView button:hover{background:var(--hover)}
+#dashView button.p{background:var(--brand);color:#fff;border-color:var(--brand)}
+#dashView button.p:hover{background:var(--brand-dark)}
+#dashView button.d-help{display:inline-flex;align-items:center;gap:6px;background:transparent;color:var(--on-brand);border-color:rgba(255,255,255,.6);font-weight:600;white-space:nowrap}
+#dashView button.d-help:hover{background:rgba(255,255,255,.15)}
+.d-main{max-width:1200px;margin:0 auto;padding:20px;display:grid;gap:16px}
+.d-card{background:var(--card);border:1px solid var(--bd);border-radius:8px;box-shadow:0 1px 3px rgba(16,24,40,.08);padding:14px}
+.d-card h2{font-size:14px;margin:0 0 8px;color:var(--brand)}
+#dDrop{border:2px dashed var(--bd);border-radius:12px;padding:34px 22px;text-align:center;cursor:pointer;transition:.15s}
+#dDrop:hover,#dDrop.over{border-color:var(--brand);background:var(--hover)}
+#dDrop b{font-size:16px}#dDrop span{display:block;margin-top:5px;color:var(--mut);font-size:12px}
+.d-row{display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.d-row label{cursor:pointer}
+.d-msg{margin-top:10px;padding:8px 12px;border-radius:8px;background:#fdf1d6;font-size:13px}
+.d-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.d-k{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px 14px;box-shadow:0 1px 3px rgba(16,24,40,.08)}
+.d-k b{display:block;font-size:26px;color:var(--brand)}.d-k span{color:var(--mut);font-size:12px}
+.d-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
+.d-f{display:flex;gap:10px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--bd)}
+.d-f i{width:10px;height:10px;border-radius:50%;flex:none}
+.d-f .n{flex:1;min-width:0;word-break:break-all}.d-f small{color:var(--mut)}
+.d-f button{padding:2px 8px!important}
+table.d-t{width:100%;border-collapse:collapse}
+.d-t td{padding:5px 8px;border-bottom:1px solid var(--bd)}.d-t td:nth-child(2){text-align:right;width:50px}
+.d-bar{height:10px;background:var(--bd);border-radius:4px;overflow:hidden;min-width:90px}.d-bar i{display:block;height:100%;background:var(--accent)}
+/* ---------- Manual ---------- */
+dialog#hb{border:0;border-radius:8px;padding:0;max-width:680px;width:calc(100% - 32px);max-height:85vh;box-shadow:0 10px 40px rgba(16,24,40,.35);color:var(--tx);background:#fff;font:14px/1.45 Arial,Helvetica,sans-serif}
+dialog#hb::backdrop{background:rgba(16,24,40,.5)}
+#hb .hk{background:var(--brand);color:#fff;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;border-bottom:3px solid var(--accent);position:sticky;top:0}
+#hb .hk h2{margin:0;font-size:16px}#hb .hk button{background:none;border:0;color:#fff;font-size:22px;line-height:1;padding:0 4px;cursor:pointer}
+#hb .hl{padding:6px 20px 18px;overflow:auto;max-height:calc(85vh - 52px)}
+#hb h3{color:var(--brand);font-size:14px;margin:16px 0 6px}#hb ol,#hb ul{margin:0;padding-left:20px}#hb li{margin:4px 0}
+#hb .tip{background:var(--hover);border-left:4px solid var(--brand);padding:8px 12px;border-radius:4px;margin-top:10px;font-size:13px}
+.p-top{display:flex;gap:6px;margin-bottom:8px}
+</style>
 </head>
 <body>
 
+<!-- ======================= DASHBOARD (first page) ======================= -->
+<div id="dashView">
+  <header class="d-kop"><div class="d-in">
+    <div class="d-logo" id="logo">LOGO</div>
+    <h1>GPX POI Editor <span>&middot; dashboard</span></h1>
+    <div class="d-info">
+      <span>When you upload a GPX file, it's parsed and processed entirely in your web browser using JavaScript; <br>nothing will be uploaded. Only address search in the edit section will contact the openstreetmap servers.</span>
+      <button type="button" class="d-help" id="hbtn" aria-haspopup="dialog">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01"/><path d="M11 12h1v4h1"/></svg>
+        <span>Manual</span></button>
+    </div>
+  </div></header>
+  <div class="d-line"></div>
+
+  <main class="d-main">
+    <section class="d-card">
+      <div id="dDrop" tabindex="0" role="button"><b>Drag the files into this space</b><span id="dFmt">or click to browse</span></div>
+      <div id="dMsg" class="d-msg d-hide" role="status"></div>
+      <div class="d-row">
+        <label><input type="checkbox" id="dPersist"> Remember in the browser</label>
+        <label><input type="checkbox" id="dColor"> Color known Symbols</label>
+      </div>
+    </section>
+
+    <div id="dData" class="d-hide" style="display:grid;gap:16px">
+      <div class="d-kpis">
+        <div class="d-k"><b id="kL">0</b><span>Layers</span></div>
+        <div class="d-k"><b id="kP">0</b><span>POIs</span></div>
+        <div class="d-k"><b id="kS">0</b><span>Symbols</span></div>
+        <div class="d-k"><b id="kT">0</b><span>Tracks</span></div>
+        <div class="d-k"><b id="kR">0</b><span>Route points</span></div>
+      </div>
+      <div class="d-two">
+        <section class="d-card"><h2>Loaded layers</h2><div id="dFiles"></div>
+          <div class="d-row"><button type="button" class="p" id="dOpen">🗺️ Open map</button><button type="button" id="dClear">Clear all</button></div></section>
+        <section class="d-card"><h2>POIs per symbol</h2><table class="d-t" id="dSyms"></table></section>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- ======================= MANUAL ======================= -->
+<dialog id="hb" aria-labelledby="hbt"><div class="hk"><h2 id="hbt">Manual</h2><button type="button" id="hbx" aria-label="Close">×</button></div><div class="hl">
+<h3>What is this tool for?</h3>
+<p>View, edit and combine POI files (waypoints), tracks and routes on a map. Everything runs locally in your browser; the files are not uploaded.</p>
+<h3>Steps</h3>
+<ol>
+<li><b>Load files:</b> drag one or more files into the box on the dashboard, or click it to browse. As soon as a file is loaded the map opens.</li>
+<li><b>Browse and edit:</b> press <b>✏️ Edit</b> on the map. Under <i>Browse by symbol</i> you can open a symbol, click a POI, and the map zooms to it and shows the edit form. <b>Save</b> stores the change, <b>Cancel</b> discards it.</li>
+<li><b>Table editing:</b> click a symbol in the legend (bottom left of the map) to edit all POIs of that symbol in a table.</li>
+<li><b>Export:</b> use <b>Export as 1 GPX</b> in the panel on the map (or the CSV export if available).</li>
+<li><b>Back to the dashboard:</b> use the <b>⌂ Dashboard</b> button in the map panel.</li>
+</ol>
+<h3>Options</h3>
+<ul>
+<li><b>Remember in the browser:</b> keeps your loaded layers in this browser, so they are still there after a reload.</li>
+<li><b>Color known Symbols:</b> uses the colors that are assigned to known symbols (if any) for the POIs in the imported file.</li>
+</ul>
+<div class="tip"><b>Tip:</b> your original files are never changed. Always export to get a new file.</div>
+</div></dialog>
+
+<!-- ======================= MAP APP ======================= -->
 <aside id="editor">
-  <h2>Edit POI <button id="edClose" type="button" title="Bewerkmodus sluiten">×</button></h2>
+  <h2>Edit POI <button id="edClose" type="button" title="Close edit mode">×</button></h2>
   <div class="ed-bar">
-    <select id="edTarget" title="Nieuwe punten toevoegen aan dit bestand"></select>
+    <select id="edTarget" title="Add new points to this file"></select>
     <button id="edAdd" type="button">➕ New POI</button>
   </div>
-  <p id="edHint">Click on a point on the map to edit i.</p>
+  <p id="edHint">Click on a point on the map to edit it.</p>
   <div id="edForm" hidden>
     <div id="edFields"></div>
     <div class="ed-btns">
       <button id="edSave" type="button" class="primary">Save</button>
+      <button id="edCancel" type="button">Cancel</button>
       <button id="edGeo" type="button">🏷️ Address from coordinates</button>
-      <button id="edMove" type="button">📍 Move on the map</button>
+      <button id="edMove" type="button">📍 Move</button>
       <button id="edDel" type="button" class="danger">Delete</button>
     </div>
   </div>
@@ -63,10 +171,14 @@ SOFTWARE.
 
 <!-- ---------- Control panel ---------- -->
 <div id="panel">
-  <h1>GPX- KML and GPI-files</h1>
+  <h1>GPX,KML,CSV and GPI-files</h1>
+  <div class="p-top">
+    <button id="pDash" type="button">⌂ Dashboard</button>
+    <button id="pHelp" type="button">ⓘ Manual</button>
+  </div>
   <button id="pick">Choose file…</button>
   <input type="file" id="fileInput" accept=".gpx" multiple hidden>
-  <div style="margin-top:6px;color:#6b7785;font-size:12px">or drag the file on the mao</div>
+  <div style="margin-top:6px;color:#6b7785;font-size:12px">or drag the file on the map</div>
   <label><input type="checkbox" id="persist"> Remember in this browser</label>
   <ul id="list"></ul>
   <button id="export" style="margin-top:10px" hidden>Export as 1 GPX</button>
@@ -77,11 +189,132 @@ SOFTWARE.
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.min.js"></script>
 <script src="gpx-map.js"></script>
+<script src="csv-import.js"></script>
+<script src="poi-tree.js"></script>
+<script src="poi-table.js"></script>
 <script src="gpi.js"></script>
 <script src="kml-import.js"></script>
 <script src="poi-color.js"></script>
 <script src="poi-core.js"></script>
 <script src="poi-search.js"></script>
 <script src="poi-select.js"></script>
+
+<!-- ======================= DASHBOARD LOGIC (must be last) ======================= -->
+<script>
+(function () {
+  'use strict';
+  const G = window.GpxMap, $ = id => document.getElementById(id);
+  const dash = $('dashView');
+  const mapParts = ['map', 'panel', 'editor'].map($);
+  const opts = { colorKnownSymbols: false };
+  let showing = true, prev = 0;
+
+  function setView(d) {
+    showing = d;
+    dash.classList.toggle('d-hide', !d);
+    mapParts.forEach(e => { if (e) e.inert = d; });   // no tabbing into the hidden map
+    if (d) render(); else G.map.invalidateSize();
+  }
+
+  function render() {
+    const fs = G.getFiles();
+    let p = 0, t = 0, r = 0;
+    const sy = new Map();
+    fs.forEach(f => {
+      p += f.wpts.length; t += f.lines.length;
+      r += (f.routes || []).reduce((a, x) => a + x.points.length, 0);
+      f.wpts.forEach(w => { const k = String(w.sym || '').trim(); sy.set(k, (sy.get(k) || 0) + 1); });
+    });
+    $('kL').textContent = fs.length; $('kP').textContent = p; $('kS').textContent = sy.size;
+    $('kT').textContent = t; $('kR').textContent = r;
+    $('dData').classList.toggle('d-hide', !fs.length);
+
+    const box = $('dFiles'); box.innerHTML = '';
+    fs.forEach(f => {
+      const row = document.createElement('div'); row.className = 'd-f';
+      const dot = document.createElement('i'); dot.style.background = f.color;
+      const nm = document.createElement('span'); nm.className = 'n'; nm.textContent = f.name;
+      const ct = document.createElement('small'); ct.textContent = f.wpts.length + ' POIs' + (f.lines.length ? ', ' + f.lines.length + ' tracks' : '');
+      const show = document.createElement('button'); show.type = 'button'; show.textContent = 'Show'; show.title = 'Show on the map';
+      show.onclick = () => { setView(false); if (f.group) G.map.fitBounds(f.group.getBounds().pad(.1)); };
+      const rm = document.createElement('button'); rm.type = 'button'; rm.textContent = '×'; rm.title = 'Remove';
+      rm.onclick = () => G.removeFile(f);
+      row.append(dot, nm, ct, show, rm); box.appendChild(row);
+    });
+
+    const max = Math.max(1, ...sy.values());
+    const tb = $('dSyms'); tb.innerHTML = '';
+    Array.from(sy.entries()).sort((a, b) => b[1] - a[1]).forEach(([k, n]) => {
+      const tr = tb.insertRow();
+      tr.insertCell().textContent = k || 'No symbol';
+      tr.insertCell().textContent = n;
+      const c = tr.insertCell(); c.innerHTML = '<div class="d-bar"><i style="width:' + Math.round(n / max * 100) + '%"></i></div>';
+    });
+
+    $('dFmt').textContent = 'or click to browse · ' + $('fileInput').accept.replace(/\./g, '').split(',').join(', ').toUpperCase() +
+      ' · you can drag everything at once, or add later';
+    $('dPersist').checked = $('persist').checked;
+  }
+
+  /* open map when files are loaded, back to the dashboard when none are left */
+  prev = G.getFiles().length;
+  setView(prev === 0);
+  G.onChange(() => {
+    const n = G.getFiles().length;
+    if (n === 0) setView(true);
+    else if (n > prev && showing) setView(false);
+    else if (showing) render();
+    prev = n;
+  });
+
+  /* drop zone: the existing window drop handler of gpx-map.js loads the files */
+  const drop = $('dDrop');
+  drop.addEventListener('click', () => $('fileInput').click());
+  drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('fileInput').click(); } });
+  let dc = 0;
+  window.addEventListener('dragenter', () => { dc++; drop.classList.add('over'); });
+  window.addEventListener('dragleave', () => { if (--dc <= 0) { dc = 0; drop.classList.remove('over'); } });
+  window.addEventListener('drop', () => { dc = 0; drop.classList.remove('over'); });
+
+  /* show messages of the map app (e.g. "unsupported file") on the dashboard too */
+  new MutationObserver(() => {
+    const t = $('msg').textContent.trim();
+    $('dMsg').textContent = t; $('dMsg').classList.toggle('d-hide', !t);
+  }).observe($('msg'), { childList: true, characterData: true, subtree: true });
+
+  /* options */
+  $('dPersist').addEventListener('change', e => {
+    $('persist').checked = e.target.checked;
+    $('persist').dispatchEvent(new Event('change'));
+  });
+  $('persist').addEventListener('change', () => { $('dPersist').checked = $('persist').checked; });
+
+  const colorBox = () => Array.from(document.querySelectorAll('#panel label'))
+    .filter(l => /color known symbols/i.test(l.textContent)).map(l => l.querySelector('input[type=checkbox]')).find(Boolean);
+  const cb0 = colorBox(); if (cb0) $('dColor').checked = cb0.checked;
+  if (cb0) cb0.addEventListener('change', () => { $('dColor').checked = cb0.checked; });   // panel -> dashboard
+  $('dColor').addEventListener('change', e => {
+    opts.colorKnownSymbols = e.target.checked;
+    window.dispatchEvent(new CustomEvent('poi-dashboard-options', { detail: opts }));
+    const cb = colorBox();                                   // keep poi-color.js in sync if it has such a checkbox
+    if (cb && cb.checked !== e.target.checked) { cb.checked = e.target.checked; cb.dispatchEvent(new Event('change', { bubbles: true })); }
+  });
+
+  /* buttons */
+  $('dOpen').addEventListener('click', () => setView(false));
+  $('dClear').addEventListener('click', () => { if (confirm('Remove all layers?')) $('clear').click(); });
+  $('pDash').addEventListener('click', () => setView(true));
+
+  /* manual (top right on the dashboard, also in the map panel) */
+  const hb = $('hb');
+  const openHelp = () => hb.showModal();
+  $('hbtn').addEventListener('click', openHelp);
+  $('pHelp').addEventListener('click', openHelp);
+  $('hbx').addEventListener('click', () => hb.close());
+  hb.addEventListener('click', e => { if (e.target === hb) hb.close(); });
+
+  window.PoiDashboard = { setView, options: opts };
+})();
+</script>
 </body>
 </html>

@@ -349,7 +349,7 @@ SOFTWARE.
   const btn = document.createElement('button');
   btn.id = 'exportGpi';
   btn.type = 'button';
-  btn.textContent = 'Exporteer als GPI';
+  btn.textContent = 'Export as GPI';
   btn.style.marginTop = '10px';
   btn.hidden = true;
   const anchor = document.getElementById('export');
