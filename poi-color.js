@@ -11,7 +11,7 @@
 
   // Kleuren per bekend GPX-symbool
   const SYMBOL_COLORS = {
-    'hotel': 'blue',
+    'hotel': 'orange',
     'lodging': 'blue',
     'restaurant': 'red',
     'bar': 'darkred',
@@ -57,7 +57,7 @@
     { words: ['bicycle', 'bike shop', 'fietsenmaker', 'fietsverhuur'], sym: 'Bicycle', icon: 'bicycle' },
     { words: ['scenic area', 'viewpoint', 'uitzichtpunt', 'uitkijkpunt', 'Aussichtspunkt'], sym: 'Scenic Area', icon: 'camera' },
     { words: ['drinking water', 'drinkwater', 'water point', 'watertappunt'], sym: 'Water', icon: 'tint' },
-    { words: ['col', 'mount', 'puerto'], sym: 'Summit', icon: 'flag'}
+    { words: ['col', 'mount', 'puerto', 'passo','Pass'], sym: 'Summit', icon: 'flag'}
   ];
 
   const registeredAutoSymbols = new Set();
