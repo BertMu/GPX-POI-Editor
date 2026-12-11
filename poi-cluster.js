@@ -34,7 +34,8 @@ SOFTWARE.
  * Every layer (file) gets its own cluster group inside its layer group, so switching a layer on/off, removing it,
  * editing and moving points keep working as before. A cluster has the colour of its layer. Tracks, routes and
  * route points are not clustered. From zoom level 17 the points are shown one by one; points on exactly the
- * same spot are spread out ("spiderfy") when you click the cluster.
+ * same spot are spread out ("spiderfy") when you click the cluster. A layer with fewer than 20 POIs is not clustered
+ * (opts.min), and a cluster whose POIs all have the same symbol shows that icon with the number as a badge.
  * The checkbox "Cluster POIs" in the panel switches clustering on or off (remembered in this browser).
  */
 (function () {
@@ -45,7 +46,7 @@ SOFTWARE.
   if (!L.markerClusterGroup) { console.error('poi-cluster.js: load leaflet.markercluster.js first.'); return; }
   const map = G.map;
   const STORE = 'gpxPoiCluster';
-  const opts = { on: true, radius: 45, untilZoom: 17 };
+  const opts = { on: true, radius: 45, untilZoom: 17, min: 20 };   // min: a layer with fewer POIs is not clustered
   try { Object.assign(opts, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) { /* ignore */ }
   const saveOpts = () => { try { localStorage.setItem(STORE, JSON.stringify(opts)); } catch (e) { /* ignore */ } };
 
@@ -53,17 +54,35 @@ SOFTWARE.
   const css = document.createElement('style');
   css.textContent = `
     .pc-cluster { background: transparent; }
-    .pc-cluster div { box-sizing: border-box; width: 100%; height: 100%; border-radius: 50%; color: #fff;
+    .pc-cluster div { position: relative; box-sizing: border-box; width: 100%; height: 100%; border-radius: 50%; color: #fff;
       border: 3px solid rgba(255,255,255,.85); box-shadow: 0 1px 4px rgba(0,0,0,.45);
       display: flex; align-items: center; justify-content: center; font: bold 12px Arial, Helvetica, sans-serif; }
+    .pc-cluster div i { font-size: 13px; }
+    .pc-cluster div b { position: absolute; top: -7px; right: -9px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box;
+      border-radius: 9px; background: #fff; color: #222; border: 1px solid rgba(0,0,0,.25); font: bold 11px/16px Arial, Helvetica, sans-serif; text-align: center; }
     #pcRow { display: block; margin: 10px 0 0; cursor: pointer; }`;
   document.head.appendChild(css);
 
+  // Font Awesome icon name of a POI marker (awesome marker or the custom-colour marker of gpx-map.js)
+  function iconOf(m) {
+    const o = m.options && m.options.icon && m.options.icon.options;
+    if (!o) return '';
+    if (o.icon && typeof o.icon === 'string') return o.icon;
+    const hit = /fa-([a-z0-9-]+)/.exec(o.html || '');
+    return hit ? hit[1] : '';
+  }
+
+  // a cluster of POIs that all have the same symbol shows that icon with the number as a badge,
+  // so it is clear that e.g. two parking places are together; a mixed cluster shows only the number
   function clusterIcon(color) {
     return c => {
       const n = c.getChildCount(), size = n < 10 ? 30 : n < 100 ? 36 : n < 1000 ? 42 : 48;
-      return L.divIcon({ className: 'pc-cluster', iconSize: [size, size],
-        html: '<div style="background:' + color + '">' + n + '</div>' });
+      const icons = new Set(c.getAllChildMarkers().map(iconOf));
+      const one = icons.size === 1 ? Array.from(icons)[0] : '';
+      const html = one && /^[a-z0-9-]+$/.test(one)
+        ? '<div style="background:' + color + '"><i class="fa fa-' + one + '"></i><b>' + n + '</b></div>'
+        : '<div style="background:' + color + '">' + n + '</div>';
+      return L.divIcon({ className: 'pc-cluster', iconSize: [size, size], html });
     };
   }
 
@@ -75,7 +94,7 @@ SOFTWARE.
     if (!opts.on) return;
     const markers = [];
     f.group.eachLayer(l => { if (l instanceof L.Marker) markers.push(l); });   // POIs; route points are circle markers
-    if (markers.length < 2) return;
+    if (markers.length < Math.max(2, opts.min || 0)) return;      // a small layer: every POI stays visible
     const cg = L.markerClusterGroup({
       maxClusterRadius: opts.radius, disableClusteringAtZoom: opts.untilZoom,
       spiderfyOnMaxZoom: true, showCoverageOnHover: false, chunkedLoading: true,

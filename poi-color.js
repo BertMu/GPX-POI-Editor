@@ -50,7 +50,7 @@
     { words: ['cafe', 'café', 'coffee', 'koffiehuis', 'bakery', 'bakkerij'], sym: 'Cafe', icon: 'coffee' },
     { words: ['bar', 'pub', 'biercafe', 'biercafé'], sym: 'Bar', icon: 'beer' },
     { words: ['hotel', 'hostel', 'lodging', 'auberge', 'rifugio', 'refuge', 'berghütte'], sym: 'Hotel', icon: 'bed' },
-    { words: ['parking', 'parkplatz', 'parkeerplaats'], sym: 'Parking Area', icon: 'Square-parking' },
+    { words: ['parking', 'parkplatz', 'parkeerplaats'], sym: 'Parking Area', icon: 'car' },
     { words: ['gas station', 'fuel', 'tankstation', 'benzine'], sym: 'Gas Station', icon: 'gas-pump' },
     { words: ['museum','musée'], sym: 'Museum', icon: 'university' },
     { words: ['information', 'informatie', 'toeristeninfo', 'visitor center'], sym: 'Information', icon: 'info' },
@@ -85,7 +85,10 @@
         if (rule.words.some(word => containsNameTerm(name, word))) {
           w.sym = rule.sym;
           const symbolKey = normalize(rule.sym);
-          if (!registeredAutoSymbols.has(symbolKey)) {
+          // Alleen een icoon registreren als het symbool nog geen eigen icoon heeft: anders zou bijv. 'Parking Area'
+          // (square-parking uit gpx-map.js of symbols.json) door het icoon van deze regel worden overschreven.
+          const hasIcon = typeof SYMBOL_ICON !== 'undefined' && !!SYMBOL_ICON[rule.sym.toLowerCase()];
+          if (!hasIcon && !registeredAutoSymbols.has(symbolKey)) {
             GpxMap.registerSymbol(rule.sym, rule.icon);
             registeredAutoSymbols.add(symbolKey);
           }
@@ -204,6 +207,7 @@
 
     const oldLabel = persist.closest('label') || persist.parentElement;
 
+    // zelfde opmaak als de andere vinkjes in het paneel (#panel label: blok, 10px erboven)
     const label = document.createElement('label');
 
     const checkbox = document.createElement('input');
@@ -212,7 +216,7 @@
     checkbox.checked = enabled;
 
     const text = document.createElement('span');
-    text.textContent = 'Color known symbols';
+    text.textContent = ' Color known symbols';
 
     label.append(checkbox, text);
     oldLabel.insertAdjacentElement('afterend', label);
