@@ -133,10 +133,14 @@ const DEFAULT_ICON = 'map-marker';
 // [Symboolnaam in GPX (<sym>), Font Awesome 4-icoon] - hier kun je zelf regels bijvoegen
 const SYMBOLS = [
   ['Hotel', 'bed'], ['Lodging', 'bed'], ['Restaurant', 'cutlery'], ['Bar', 'beer'], ['Cafe', 'coffee'],
-  ['Campground', 'tree'], ['Summit', 'flag'], ['Scenic Area', 'camera'], ['Parking Area', 'car'],
-  ['Gas Station', 'tint'], ['Information', 'info'], ['Shopping Center', 'shopping-cart'],
+  ['Campground', 'tent'], ['Summit', 'mountain'], ['Scenic Area', 'camera'], ['Parking Area', 'square-parking'],
+  ['Gas Station', 'gas-pump'], ['Information', 'info'], ['Shopping Center', 'shopping-cart'], ['Convenience Store', 'shopping-cart'],
   ['Museum', 'university'], ['Bike Trail', 'bicycle'], ['Bicycle', 'bicycle'], ['Motorcycle', 'motorcycle'],
-  ['Water', 'tint'], ['Flag', 'flag'], ['Pin', 'map-marker']
+  ['Waterfall', 'droplet'], ['Flag', 'flag'], ['Flag, Red', 'flag'], ['Flag, Green', 'flag'], ['Flag, Blue', 'flag'],
+  ['Pin', 'map-pin'], ['Monument', 'monument'],['City', 'city'], ['Car Repair', 'wrench'], ['RV Park', 'caravan'],
+  ['Castle', 'chess-rook'], ['Cemetery', 'cross'], ['memorial', 'landmark'], ['Restroom', 'restroom'], ['Military', 'person-rifle'],
+  ['Skiing Area', 'person-skiing'], ['Park', 'tree'], ['City', 'city'], ['Building', 'building'], ['Toll Booth', 'person-booth'],
+  ['Pizza', 'pizza-slice'], ['Church', 'church'], ['Lake', 'water'], ['Bank', 'euro']
 ];
 const SYMBOL_ICON = {};
 SYMBOLS.forEach(([n, i]) => { SYMBOL_ICON[n.toLowerCase()] = i; });
@@ -242,6 +246,7 @@ function makeIcon(f, w) {
 
 /* Legenda: welke symbolen staan er op de kaart */
 const legend = L.control({ position: 'bottomleft' });
+ensureButtonStyles();
 legend.onAdd = function () { return L.DomUtil.create('div', 'sym-legend'); };
 legend.addTo(map);
 
@@ -266,10 +271,7 @@ function updateLegend() {
 
   const tools = document.createElement('div');
   tools.style.marginTop = '7px';
-  const renameButton = document.createElement('button');
-  renameButton.type = 'button';
-  renameButton.textContent = 'Search / replace symbols';
-  renameButton.style.cssText = 'font-size:11px;padding:4px 6px;cursor:pointer;';
+  const renameButton = makeButton('exchange', 'Search / replace symbols');
   renameButton.addEventListener('click', openSymbolRename);
   tools.appendChild(renameButton);
   el.appendChild(tools);
@@ -341,11 +343,8 @@ function openSymbolRename() {
 
   const buttons = document.createElement('div');
   buttons.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:14px;';
-  const cancel = document.createElement('button');
-  cancel.type = 'button'; cancel.textContent = 'Cancel';
-  const apply = document.createElement('button');
-  apply.type = 'button'; apply.textContent = 'Replace';
-  apply.style.cssText = 'font-weight:bold;';
+  const cancel = makeButton('times', 'Cancel');
+  const apply = makeButton('check', 'Replace', { cls: 'pp-primary' });
   const close = () => overlay.remove();
   cancel.addEventListener('click', close);
   overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
@@ -499,10 +498,13 @@ function parseGpx(text) {
   }).filter(w => !isNaN(w.lat) && !isNaN(w.lon));
 
   // Coördinaten omzetten
-  const pts = els => els.map(p => [
-    parseFloat(p.getAttribute('lat')),
-    parseFloat(p.getAttribute('lon'))
-  ]).filter(p => !isNaN(p[0]) && !isNaN(p[1]));
+  // [lat, lon] or, when the point has an <ele>, [lat, lon, ele] (Leaflet reads the 3rd value as altitude)
+  const pts = els => els.map(p => {
+    const pt = [parseFloat(p.getAttribute('lat')), parseFloat(p.getAttribute('lon'))];
+    const ele = parseFloat(childText(p, 'ele'));
+    if (Number.isFinite(ele)) pt.push(ele);
+    return pt;
+  }).filter(p => !isNaN(p[0]) && !isNaN(p[1]));
 
   // Tracks
   const lines = [];
@@ -601,15 +603,7 @@ function popupHtml(w, sourceFile) {
     bar.className = 'pp-actions';
 
     const addAction = (icon, label, title, handler, extraClass) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'pp-btn' + (extraClass ? ' ' + extraClass : '');
-      btn.title = title;
-
-      const i = document.createElement('i');
-      i.className = 'fa fa-' + icon;
-      btn.append(i, ' ' + label);
-
+      const btn = makeButton(icon, label, { cls: extraClass, title });
       btn.addEventListener('click', e => {
         e.preventDefault();
         e.stopPropagation();
@@ -641,21 +635,56 @@ function popupHtml(w, sourceFile) {
   return div;
 }
 
-// Stijl van de compacte popup-knoppen (eenmalig in de pagina gezet)
-function ensurePopupStyles() {
+// Eén gedeelde knopstijl voor de hele applicatie (popup, paneel, editor, dashboard, plugins).
+// Klassen: pp-btn (basis) + pp-primary (hoofdactie) / pp-del (verwijderen) / pp-icon (alleen icoon) / on (actief).
+// Iconen: Font Awesome  <i class="fa fa-NAAM"></i>  (namen uit FA 4.7, werken ook met FA 6 + v4-shims).
+function ensureButtonStyles() {
   if (document.getElementById('gpx-popup-styles')) return;
   const style = document.createElement('style');
   style.id = 'gpx-popup-styles';
   style.textContent = `
     .pp-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px solid #e3e7eb; }
-    .pp-btn { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; font: 12px/1.5 Arial, Helvetica, sans-serif;
-              color: #333; background: #fff; border: 1px solid #d0d5dc; border-radius: 5px; cursor: pointer; }
-    .pp-btn:hover { background: #eef3fb; border-color: #1a73e8; }
+    .pp-actions .pp-del { margin-left: auto; }
+    .pp-btn, #panel button.pp-btn, #editor button.pp-btn, #dashView button.pp-btn, #list button.pp-btn, dialog button.pp-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 3px 9px;
+      font: 12px/1.5 Arial, Helvetica, sans-serif; color: #333; background: #fff;
+      border: 1px solid #d0d5dc; border-radius: 5px; cursor: pointer; text-decoration: none; white-space: nowrap; }
+    .pp-btn:hover, #panel button.pp-btn:hover, #editor button.pp-btn:hover, #dashView button.pp-btn:hover,
+    #list button.pp-btn:hover, dialog button.pp-btn:hover { background: #eef3fb; border-color: #1a73e8; }
     .pp-btn i { color: #1a73e8; font-size: 12px; }
-    .pp-del { margin-left: auto; color: #b3261e; border-color: #e3b8b4; }
+    .pp-btn[hidden], #panel button.pp-btn[hidden], #editor button.pp-btn[hidden], #dashView button.pp-btn[hidden] { display: none !important; }
+    .pp-btn[disabled] { opacity: .5; cursor: default; }
+    .pp-btn.pp-icon, #panel button.pp-btn.pp-icon, #editor button.pp-btn.pp-icon, #dashView button.pp-btn.pp-icon,
+    #list button.pp-btn.pp-icon, dialog button.pp-btn.pp-icon { padding: 3px 7px; }
+    /* hoofdactie */
+    .pp-btn.pp-primary, #panel button.pp-btn.pp-primary, #editor button.pp-btn.pp-primary, #dashView button.pp-btn.pp-primary,
+    dialog button.pp-btn.pp-primary { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+    .pp-btn.pp-primary i { color: #fff; }
+    .pp-btn.pp-primary:hover, #panel button.pp-btn.pp-primary:hover, #editor button.pp-btn.pp-primary:hover,
+    #dashView button.pp-btn.pp-primary:hover, dialog button.pp-btn.pp-primary:hover { background: #1765cc; border-color: #1765cc; }
+    /* actief (Edit / Route open) */
+    .pp-btn.on, .edit-toggle.pp-btn.on { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+    .pp-btn.on i { color: #fff; }
+    /* verwijderen */
+    .pp-del, #panel button.pp-del, #editor button.pp-del, #dashView button.pp-del, #list button.pp-del { color: #b3261e; border-color: #e3b8b4; }
     .pp-del i { color: #b3261e; }
-    .pp-del:hover { background: #fdecea; border-color: #b3261e; }`;
+    .pp-del:hover, #panel button.pp-del:hover, #editor button.pp-del:hover, #dashView button.pp-del:hover,
+    #list button.pp-del:hover { background: #fdecea; border-color: #b3261e; }
+    /* knoppen op de kaart (Edit / Route) */
+    .edit-toggle.pp-btn { padding: 5px 10px; box-shadow: 0 1px 5px rgba(0,0,0,.4); }`;
   document.head.appendChild(style);
+}
+const ensurePopupStyles = ensureButtonStyles;
+// Hulpfunctie voor plugins: window.GpxMap.button('pencil','Edit',{cls:'pp-primary',title:'…'})
+function makeButton(icon, label, opts) {
+  opts = opts || {};
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'pp-btn' + (opts.cls ? ' ' + opts.cls : '') + (label ? '' : ' pp-icon');
+  if (opts.title) b.title = opts.title;
+  if (icon) { const i = document.createElement('i'); i.className = 'fa fa-' + icon; b.appendChild(i); }
+  if (label) b.appendChild(document.createTextNode(label));
+  return b;
 }
 
 /* =====================================================
@@ -737,14 +766,8 @@ function showCopyDialog(sourceFile, sourceWaypoint) {
   buttons.style.cssText =
     'display:flex;justify-content:flex-end;gap:8px;';
 
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.textContent = 'Cancel';
-
-  const confirm = document.createElement('button');
-  confirm.type = 'button';
-  confirm.textContent = 'Copy';
-  confirm.style.fontWeight = 'bold';
+  const cancel = makeButton('times', 'Cancel');
+  const confirm = makeButton('clone', 'Copy', { cls: 'pp-primary' });
 
   buttons.append(cancel, confirm);
 
@@ -983,8 +1006,7 @@ function renderList() {
       f.wpts.length + ' waypoints' +
       (routePointCount ? ', ' + routePointCount + ' routepoints' : '') +
       (f.lines.length ? ', ' + f.lines.length + ' tracks' : '');
-    const rm = document.createElement('button');
-    rm.className = 'rm'; rm.textContent = '×'; rm.title = 'Remove';
+    const rm = makeButton('times', '', { cls: 'rm pp-del', title: 'Remove' });
     rm.onclick = () => { if (selected && selected.f === f) deselect(); f.group && f.group.remove(); files.splice(i, 1); renderList(); save(); };
     nm.onclick = () => f.group && map.fitBounds(f.group.getBounds().pad(.1));
     nm.style.cursor = 'pointer';
@@ -995,8 +1017,7 @@ function renderList() {
     cb.title = 'Show / hide this layer';
     cb.onchange = () => { setLayerVisible(f, cb.checked); li.classList.toggle('off', !cb.checked); save(); };
 
-    const zm = document.createElement('button');
-    zm.type = 'button'; zm.className = 'zm'; zm.textContent = '\u25CE'; zm.title = 'Zoom to this layer';
+    const zm = makeButton('crosshairs', '', { cls: 'zm', title: 'Zoom to this layer' });
     zm.onclick = () => {
       if (!f.group) return;
       if (f.hidden) { setLayerVisible(f, true); cb.checked = true; li.classList.remove('off'); save(); }
@@ -1039,7 +1060,7 @@ function ensureLayerTools() {
     #layerTools a:hover { text-decoration: underline; }
     #list li.off .nm, #list li.off .ct { opacity: .45; }
     #list .lv { margin: 0; cursor: pointer; }
-    #list .zm { padding: 1px 6px; line-height: 1.2; }`;
+    #list .zm, #list .rm { padding: 1px 6px; line-height: 1.2; }`;
   document.head.appendChild(style);
 
   const box = document.createElement('div');
@@ -1060,12 +1081,19 @@ function ensureLayerTools() {
 }
 
 /* ---------- Zijbalk: eerste scherm = lijst met via/shaping points, tree + formulier = bewerkmodus ---------- */
+/* De routelijst opent niet meer vanzelf bij het laden (dan verandert de kaart van grootte terwijl hij wordt opgebouwd).
+   Zodra er een route met via/shaping points is, verschijnt de knop "Route" onder "Edit"; de zijbalk gaat pas open
+   na een klik, net als bij Edit. body.has-route = er is een route (de knop is zichtbaar), body.route-open = zijbalk open. */
+let routeControl = null;           // de Route-knop; wordt onderaan dit bestand gemaakt
+
 function ensureSidebarStyles() {
   if (document.getElementById('gpx-sidebar-styles')) return;
   const style = document.createElement('style');
   style.id = 'gpx-sidebar-styles';
   style.textContent = `
-    body.has-route:not(.editing) #editor { display: block; }
+    button.route-toggle { display: none; }
+    body.has-route button.route-toggle { display: block; }
+    body.has-route.route-open:not(.editing) #editor { display: block; }
     body:not(.editing) #editor h2,
     body:not(.editing) #editor .ed-bar,
     body:not(.editing) #editor #edHint,
@@ -1078,11 +1106,25 @@ function updateSidebar() {
   try {
     ensureSidebarStyles();
     const has = files.some(f => (f.routes || []).some(r => r.points.some(p => p.viaPoint || p.shapingPoint)));
-    const was = document.body.classList.contains('has-route');
     document.body.classList.toggle('has-route', has);
-    if (has !== was) map.invalidateSize({ animate: false, pan: false });   // map got narrower/wider
+    // No route (any more): close the route sidebar. It never opens by itself: only the Route button opens it.
+    if (!has && document.body.classList.contains('route-open')) setRoutePanel(false);
   } catch (e) {
     console.error('Sidebar update failed:', e);      // never stop the loading of a file because of this
+  }
+}
+
+// Opens or closes the route sidebar (the Route button). The map gets narrower/wider, so it is resized here.
+function setRoutePanel(on) {
+  const was = document.body.classList.contains('route-open');
+  document.body.classList.toggle('route-open', on);
+  syncRouteButton();
+  if (on !== was && !document.body.classList.contains('editing')) map.invalidateSize({ animate: false, pan: false });
+}
+
+function syncRouteButton() {
+  if (routeControl && routeControl._btn) {
+    routeControl._btn.classList.toggle('on', document.body.classList.contains('route-open') && !editMode);
   }
 }
 
@@ -1130,13 +1172,13 @@ function registerSymbol(name, icon) {
 }
 
 // Adds a ready-made set of waypoints (and lines) as a new file in the list
-function addWaypointFile(name, wpts, lines) {
+function addWaypointFile(name, wpts, lines, routes) {
   const f = {
     name,
     color: COLORS[files.length % COLORS.length],
     wpts: wpts || [],
     lines: lines || [],
-    routes: [],
+    routes: routes || [],       // 4th parameter (e.g. poi-db.js): a layer with a route is built in one go
     group: null
   };
 
@@ -1167,6 +1209,7 @@ window.GpxMap = {
   setLayerVisible,
   makeWpt,
   registerSymbol,
+  button: makeButton,
   addWaypointFile,
   removeFile,
 
@@ -1595,7 +1638,9 @@ function buildGpx() {
             !Number.isFinite(Number(p[1]))) return;
 
         g += '      <trkpt lat="' + Number(p[0]).toFixed(7) +
-             '" lon="' + Number(p[1]).toFixed(7) + '"></trkpt>\n';
+             '" lon="' + Number(p[1]).toFixed(7) + '">' +
+             (p.length > 2 && Number.isFinite(Number(p[2])) ? '<ele>' + Number(p[2]).toFixed(1) + '</ele>' : '') +
+             '</trkpt>\n';
       });
 
       g += '    </trkseg>\n';
@@ -1988,9 +2033,9 @@ async function addressFromPosition() {
 const EditControl = L.Control.extend({
   options: { position: 'topleft' },
   onAdd: function () {
-    const b = L.DomUtil.create('button', 'leaflet-bar edit-toggle');
+    const b = L.DomUtil.create('button', 'leaflet-bar edit-toggle pp-btn');
     b.type = 'button';
-    b.textContent = '✏️ Edit';
+    b.innerHTML = '<i class="fa fa-pencil"></i> Edit';
     L.DomEvent.disableClickPropagation(b);
     L.DomEvent.on(b, 'click', () => setEdit(!editMode));
     this._btn = b;
@@ -1999,11 +2044,34 @@ const EditControl = L.Control.extend({
 });
 const editControl = new EditControl().addTo(map);
 
+/* Route-knop in de kaart (onder Edit): toont de zijbalk met de via- en shaping points van de route. */
+const RouteControl = L.Control.extend({
+  options: { position: 'topleft' },
+  onAdd: function () {
+    const b = L.DomUtil.create('button', 'leaflet-bar edit-toggle route-toggle pp-btn');
+    b.type = 'button';
+    b.innerHTML = '<i class="fa fa-compass"></i> Route';
+    b.title = 'Show the route points';
+    L.DomEvent.disableClickPropagation(b);
+    L.DomEvent.on(b, 'click', () => {
+      const open = document.body.classList.contains('route-open') && !editMode;
+      if (open) { setRoutePanel(false); return; }
+      if (editMode) setEdit(false);          // from edit mode to the route list
+      setRoutePanel(true);
+    });
+    this._btn = b;
+    return b;
+  }
+});
+routeControl = new RouteControl().addTo(map);
+syncRouteButton();
+
 function setEdit(on) {
   editMode = on;
   document.body.classList.toggle('editing', on);
   editControl._btn.classList.toggle('on', on);
   if (!on) { setAction(null); deselect(); edMsg(''); }
+  syncRouteButton();
   map.invalidateSize();
 }
 
@@ -2050,5 +2118,33 @@ window.addEventListener('drop', e => {
   e.preventDefault(); depth = 0; $('overlay').classList.remove('on');
   handleFiles(e.dataTransfer.files);
 });
+
+// Vangnet: knoppen van andere scripts (bv. "Export as GPI") die nog geen pp-btn-stijl hebben, krijgen die alsnog,
+// met een passend Font Awesome-icoon als de tekst daarop lijkt.
+(function upgradeButtons() {
+  const ICONS = [[/export|upload/i, 'upload'], [/import|download/i, 'download'], [/choose|browse|open file|kies/i, 'folder-open-o'],
+    [/clear|delete|remove|wis|verwijder/i, 'trash'], [/save|opslaan/i, 'floppy-o'], [/cancel|stop|annuleer/i, 'times'],
+    [/search|zoek|find/i, 'search'], [/dashboard/i, 'home'], [/manual|help/i, 'info-circle'], [/move|verplaats/i, 'arrows'],
+    [/copy|kopi/i, 'clone'], [/edit|bewerk/i, 'pencil'], [/new|add|nieuw|toevoeg/i, 'plus']];
+  const upgrade = b => {
+    if (b.classList.contains('pp-btn') || b.closest('.leaflet-control-zoom, .leaflet-popup, .pdb-tabs')) return;
+    b.classList.add('pp-btn');
+    if (b.querySelector('i.fa, svg')) return;
+    const txt = b.textContent.replace(/^[^\p{L}\p{N}]+/u, '').trim();
+    if (!txt) return;
+    const hit = ICONS.find(([re]) => re.test(txt));
+    if (!hit) return;
+    b.textContent = '';
+    const i = document.createElement('i'); i.className = 'fa fa-' + hit[1];
+    b.append(i, ' ' + txt);
+  };
+  const scan = root => (root.matches && root.matches('button') ? [root] : []).concat(
+    root.querySelectorAll ? Array.from(root.querySelectorAll('button')) : []).forEach(upgrade);
+  const roots = ['panel', 'editor'].map(id => document.getElementById(id)).filter(Boolean);
+  roots.forEach(r => {
+    scan(r);
+    new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.nodeType === 1 && scan(n)))).observe(r, { childList: true, subtree: true });
+  });
+})();
 
 restore();

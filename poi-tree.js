@@ -26,8 +26,7 @@
   #ptree details[open]>summary::before{content:"\\25BE"}
   #ptree summary:hover{background:#f4f6f8}
   #ptree .n{font-weight:normal;color:#6b7785}
-  #ptree .tb{float:right;border:0;background:none;color:#1a73e8;cursor:pointer;font-size:14px;line-height:1;padding:0 4px}
-  #ptree .tb:hover{color:#0b57d0}
+  #ptree .tb{float:right;padding:0 5px;line-height:1.4}
   #ptree .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
   #ptree .pt-l{margin:0 0 4px 14px;border-left:2px solid #e3e7eb}
   #ptree .pt-i{padding:3px 6px;cursor:pointer;overflow-wrap:anywhere}
@@ -61,7 +60,8 @@
   let lastW = null;                // last point that was opened
   const key = s => String(s || '').trim().toLowerCase();
   const isRP = w => !!w && ('viaPoint' in w);
-  const gkey = w => isRP(w) ? (w.viaPoint ? '__via__' : w.shapingPoint ? '__shp__' : '__rp__') : key(w.sym);
+  const rpKey = w => w.viaPoint ? '__via__' : w.shapingPoint ? '__shp__' : '__rp__';
+  const gkey = w => isRP(w) ? rpKey(w) : key(w.sym);
   const RP = { __via__: ['Via points', '#d93025'], __shp__: ['Shaping points', '#1a73e8'], __rp__: ['Route points', '#5f6b76'] };
   const RP_ORDER = ['__via__', '__shp__', '__rp__'];
 
@@ -70,7 +70,7 @@
     G.getFiles().forEach(f => {
       let seq = 0;                                     // order along the route
       (f.routes || []).forEach(r => r.points.forEach(p => {
-        const k = gkey(p);
+        const k = rpKey(p);                              // a route point is a route point, whatever properties it has
         const n = (p.viaPoint || p.shapingPoint) ? ++seq : 0;
         const g = m.get(k) || { label: RP[k][0], color: RP[k][1], rp: true, items: [] };
         g.items.push({ f, w: p, seq: n });
@@ -91,7 +91,9 @@
     if (!f.group) return null;
     const rp = isRP(w);
     let found = null;
-    f.group.eachLayer(l => {
+    // with poi-cluster.js the POI markers sit in a cluster group inside the layer
+    const layers = window.PoiCluster ? window.PoiCluster.markersOf(f) : f.group.getLayers();
+    layers.forEach(l => {
       if (found || !l.getLatLng) return;
       const ll = l.getLatLng();
       if (ll.lat !== w.lat || ll.lng !== w.lon) return;
@@ -105,7 +107,11 @@
     if (f.hidden && G.setLayerVisible) { G.setLayerVisible(f, true); G.addWaypointsToFile(f, []); }   // layer was switched off
     G.map.setView([w.lat, w.lon], Math.max(G.map.getZoom(), 14));
     if (document.body.classList.contains('editing')) G.selectPoint(f, w);
-    else { const m = markerFor(f, w); if (m) m.openPopup(); }
+    else {
+      const m = markerFor(f, w);
+      if (m && window.PoiCluster) window.PoiCluster.show(m, () => m.openPopup());   // open the cluster first
+      else if (m) m.openPopup();
+    }
   }
 
   function fillList(box, g, multi) {
@@ -146,7 +152,7 @@
       const n = document.createElement('span'); n.className = 'n'; n.textContent = '(' + g.items.length + ')';
       sm.appendChild(n);
       const tb = document.createElement('button');                 // open this group in the table editor
-      tb.type = 'button'; tb.className = 'tb'; tb.textContent = '\u25A6'; tb.title = 'Edit as table';
+      tb.type = 'button'; tb.className = 'tb pp-btn pp-icon'; tb.innerHTML = '<i class="fa fa-table"></i>'; tb.title = 'Edit as table';
       tb.addEventListener('click', e => {
         e.preventDefault(); e.stopPropagation();
         const T = window.PoiTable; if (!T) return;
@@ -214,7 +220,11 @@
   let raf = 0;
   G.onChange(() => {
     if (raf) return;
-    raf = requestAnimationFrame(() => { raf = 0; if ($('edForm').hidden) build(); buildRp(); });
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      try { buildRp(); } catch (e) { console.error('poi-tree.js: route list failed', e); }     // first, and independent of the tree
+      try { if ($('edForm').hidden) build(); } catch (e) { console.error('poi-tree.js: tree failed', e); }
+    });
   });
 
   // After a successful Save: close the form, the tree comes back

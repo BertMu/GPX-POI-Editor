@@ -12,14 +12,14 @@
   // Kleuren per bekend GPX-symbool
   const SYMBOL_COLORS = {
     'hotel': 'orange',
-    'lodging': 'blue',
+    'lodging': 'orange',
     'restaurant': 'red',
     'bar': 'darkred',
     'cafe': 'orange',
     'campground': 'darkgreen',
     'summit': 'darkpurple',
     'scenic area': 'purple',
-    'parking area': 'gray',
+    'parking area': 'blue',
     'gas station': 'darkred',
     'information': 'cadetblue',
     'shopping center': 'orange',
@@ -37,27 +37,33 @@
     'pin, blue': 'blue',
     'restroom': 'purple',
     'picnic area': 'green',
-    'car': 'cadetblue'
+    'car': 'cadetblue',
+    'waterfall': 'blue'
   };
 
   // Automatische symbooltoekenning op basis van de POI-naam.
   // Dit wordt uitsluitend toegepast wanneer <sym> leeg is.
   // De toegewezen namen zijn bestaande/gebruikelijke GPX-symbolen.
   const SYMBOL_NAME_RULES = [
-    { words: ['camping', 'campground', 'campingplatz'], sym: 'Campground', icon: 'tree' },
+    { words: ['camping', 'campground', 'campingplatz'], sym: 'Campground', icon: 'tents' },
     { words: ['restaurant', 'eetcafe', 'eetcafé'], sym: 'Restaurant', icon: 'cutlery' },
     { words: ['cafe', 'café', 'coffee', 'koffiehuis', 'bakery', 'bakkerij'], sym: 'Cafe', icon: 'coffee' },
     { words: ['bar', 'pub', 'biercafe', 'biercafé'], sym: 'Bar', icon: 'beer' },
     { words: ['hotel', 'hostel', 'lodging', 'auberge', 'rifugio', 'refuge', 'berghütte'], sym: 'Hotel', icon: 'bed' },
-    { words: ['parking', 'parkplatz', 'parkeerplaats'], sym: 'Parking Area', icon: 'car' },
-    { words: ['gas station', 'fuel', 'tankstation', 'benzine'], sym: 'Gas Station', icon: 'tint' },
+    { words: ['parking', 'parkplatz', 'parkeerplaats'], sym: 'Parking Area', icon: 'Square-parking' },
+    { words: ['gas station', 'fuel', 'tankstation', 'benzine'], sym: 'Gas Station', icon: 'gas-pump' },
     { words: ['museum','musée'], sym: 'Museum', icon: 'university' },
     { words: ['information', 'informatie', 'toeristeninfo', 'visitor center'], sym: 'Information', icon: 'info' },
     { words: ['shopping center', 'shopping centre', 'winkelcentrum'], sym: 'Shopping Center', icon: 'shopping-cart' },
     { words: ['bicycle', 'bike shop', 'fietsenmaker', 'fietsverhuur'], sym: 'Bicycle', icon: 'bicycle' },
     { words: ['scenic area', 'viewpoint', 'uitzichtpunt', 'uitkijkpunt', 'Aussichtspunkt'], sym: 'Scenic Area', icon: 'camera' },
-    { words: ['drinking water', 'drinkwater', 'water point', 'watertappunt'], sym: 'Water', icon: 'tint' },
-    { words: ['col', 'mount', 'puerto', 'passo','Pass'], sym: 'Summit', icon: 'flag'}
+    { words: ['drinking water', 'drinkwater', 'water point', 'watertappunt'], sym: 'Water', icon: 'water' },
+    { words: ['Summit', 'col','mount', 'puerto', 'passo','Pass'], sym: 'Summit', icon: 'flag'},
+    { words: ['cemetery', 'begraafplaats', 'graveyard', 'graveside', 'repository'], sym: 'Cemetery', icon: 'cross' },
+    { words: ['church', 'chapel', 'kerk'], sym: 'Church', icon: 'church' },
+    { words: ['waterfall', 'waterval', 'slap'], sym: 'Waterfall', icon: 'droplet' },
+    { words: ['Pizza', 'pizzaria'], sym: 'Pizza', icon: 'pizza-slice' } ,
+    { words: ['Water', 'Lake'], sym: 'Lake', icon: 'water' } 
   ];
 
   const registeredAutoSymbols = new Set();
@@ -106,7 +112,8 @@
     { words: ['viewpoint', 'scenic', 'uitzicht', 'Aussichtspunkt'], color: 'purple' },
     { words: ['information', 'info'], color: 'cadetblue' },
     { words: ['shelter', 'picnic'], color: 'green' },
-    { words: ['webcam'], color: 'green' }
+    { words: ['webcam'], color: 'green' },
+    { words: ['church', 'chapel', 'kerk'], color: 'gray' }
   ];
 
   let enabled = false;
@@ -198,11 +205,6 @@
     const oldLabel = persist.closest('label') || persist.parentElement;
 
     const label = document.createElement('label');
-    label.style.display = 'inline-flex';
-    label.style.alignItems = 'center';
-    label.style.gap = '5px';
-    label.style.marginLeft = '10px';
-    label.style.cursor = 'pointer';
 
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';

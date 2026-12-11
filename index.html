@@ -28,8 +28,12 @@ SOFTWARE.
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GPX POI Editor</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
+<!-- v4-shims: de andere bestanden (gpx-map.js, poi-*.js) gebruiken nog Font Awesome 4-namen; deze regel laat die blijven werken -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/v4-shims.min.css">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css">
 <link rel="stylesheet" href="gpx-map.css">
 <style>
 /* ---------- Dashboard (start page). It lies on top of the map until files are loaded ---------- */
@@ -49,8 +53,6 @@ SOFTWARE.
 #dashView button:hover{background:var(--hover)}
 #dashView button.p{background:var(--brand);color:#fff;border-color:var(--brand)}
 #dashView button.p:hover{background:var(--brand-dark)}
-#dashView button.d-help{display:inline-flex;align-items:center;gap:6px;background:transparent;color:var(--on-brand);border-color:rgba(255,255,255,.6);font-weight:600;white-space:nowrap}
-#dashView button.d-help:hover{background:rgba(255,255,255,.15)}
 .d-main{max-width:1200px;margin:0 auto;padding:20px;display:grid;gap:16px}
 .d-card{background:var(--card);border:1px solid var(--bd);border-radius:8px;box-shadow:0 1px 3px rgba(16,24,40,.08);padding:14px}
 .d-card h2{font-size:14px;margin:0 0 8px;color:var(--brand)}
@@ -75,7 +77,7 @@ table.d-t{width:100%;border-collapse:collapse}
 dialog#hb{border:0;border-radius:8px;padding:0;max-width:680px;width:calc(100% - 32px);max-height:85vh;box-shadow:0 10px 40px rgba(16,24,40,.35);color:var(--tx);background:#fff;font:14px/1.45 Arial,Helvetica,sans-serif}
 dialog#hb::backdrop{background:rgba(16,24,40,.5)}
 #hb .hk{background:var(--brand);color:#fff;padding:12px 18px;display:flex;align-items:center;justify-content:space-between;border-bottom:3px solid var(--accent);position:sticky;top:0}
-#hb .hk h2{margin:0;font-size:16px}#hb .hk button{background:none;border:0;color:#fff;font-size:22px;line-height:1;padding:0 4px;cursor:pointer}
+#hb .hk h2{margin:0;font-size:16px}
 #hb .hl{padding:6px 20px 18px;overflow:auto;max-height:calc(85vh - 52px)}
 #hb h3{color:var(--brand);font-size:14px;margin:16px 0 6px}#hb ol,#hb ul{margin:0;padding-left:20px}#hb li{margin:4px 0}
 #hb .tip{background:var(--hover);border-left:4px solid var(--brand);padding:8px 12px;border-radius:4px;margin-top:10px;font-size:13px}
@@ -91,9 +93,7 @@ dialog#hb::backdrop{background:rgba(16,24,40,.5)}
     <h1>GPX POI Editor <span>&middot; dashboard</span></h1>
     <div class="d-info">
       <span>When you upload a GPX file, it's parsed and processed entirely in your web browser using JavaScript; <br>nothing will be uploaded. Only address search in the edit section will contact the openstreetmap servers.</span>
-      <button type="button" class="d-help" id="hbtn" aria-haspopup="dialog">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01"/><path d="M11 12h1v4h1"/></svg>
-        <span>Manual</span></button>
+      <button type="button" class="pp-btn d-help" id="hbtn" aria-haspopup="dialog"><i class="fa fa-info-circle"></i> Manual</button>
     </div>
   </div></header>
   <div class="d-line"></div>
@@ -118,7 +118,7 @@ dialog#hb::backdrop{background:rgba(16,24,40,.5)}
       </div>
       <div class="d-two">
         <section class="d-card"><h2>Loaded layers</h2><div id="dFiles"></div>
-          <div class="d-row"><button type="button" class="p" id="dOpen">🗺️ Open map</button><button type="button" id="dClear">Clear all</button></div></section>
+          <div class="d-row"><button type="button" class="pp-btn pp-primary" id="dOpen"><i class="fa fa-map-o"></i> Open map</button><button type="button" class="pp-btn pp-del" id="dClear"><i class="fa fa-trash"></i> Clear all</button></div></section>
         <section class="d-card"><h2>POIs per symbol</h2><table class="d-t" id="dSyms"></table></section>
       </div>
     </div>
@@ -126,7 +126,7 @@ dialog#hb::backdrop{background:rgba(16,24,40,.5)}
 </div>
 
 <!-- ======================= MANUAL ======================= -->
-<dialog id="hb" aria-labelledby="hbt"><div class="hk"><h2 id="hbt">Manual</h2><button type="button" id="hbx" aria-label="Close">×</button></div><div class="hl">
+<dialog id="hb" aria-labelledby="hbt"><div class="hk"><h2 id="hbt">Manual</h2><button type="button" class="pp-btn pp-icon" id="hbx" aria-label="Close"><i class="fa fa-times"></i></button></div><div class="hl">
 <h3>What is this tool for?</h3>
 <p>View, edit and combine POI files (waypoints), tracks and routes on a map. Everything runs locally in your browser; the files are not uploaded.</p>
 <h3>Steps</h3>
@@ -147,20 +147,20 @@ dialog#hb::backdrop{background:rgba(16,24,40,.5)}
 
 <!-- ======================= MAP APP ======================= -->
 <aside id="editor">
-  <h2>Edit POI <button id="edClose" type="button" title="Close edit mode">×</button></h2>
+  <h2>Edit POI <button id="edClose" type="button" class="pp-btn pp-icon" title="Close edit mode"><i class="fa fa-times"></i></button></h2>
   <div class="ed-bar">
     <select id="edTarget" title="Add new points to this file"></select>
-    <button id="edAdd" type="button">➕ New POI</button>
+    <button id="edAdd" type="button" class="pp-btn"><i class="fa fa-plus"></i> New POI</button>
   </div>
   <p id="edHint">Click on a point on the map to edit it.</p>
   <div id="edForm" hidden>
     <div id="edFields"></div>
     <div class="ed-btns">
-      <button id="edSave" type="button" class="primary">Save</button>
-      <button id="edCancel" type="button">Cancel</button>
-      <button id="edGeo" type="button">🏷️ Address from coordinates</button>
-      <button id="edMove" type="button">📍 Move</button>
-      <button id="edDel" type="button" class="danger">Delete</button>
+      <button id="edSave" type="button" class="pp-btn pp-primary primary"><i class="fa fa-check"></i> Save</button>
+      <button id="edCancel" type="button" class="pp-btn"><i class="fa fa-times"></i> Cancel</button>
+      <button id="edGeo" type="button" class="pp-btn"><i class="fa fa-tag"></i> Address from coordinates</button>
+      <button id="edMove" type="button" class="pp-btn"><i class="fa fa-arrows"></i> Move</button>
+      <button id="edDel" type="button" class="pp-btn pp-del danger"><i class="fa fa-trash"></i> Delete</button>
     </div>
   </div>
   <div id="edMsg" role="status"></div>
@@ -173,31 +173,38 @@ dialog#hb::backdrop{background:rgba(16,24,40,.5)}
 <div id="panel">
   <h1>GPX,KML,CSV and GPI-files</h1>
   <div class="p-top">
-    <button id="pDash" type="button">⌂ Dashboard</button>
-    <button id="pHelp" type="button">ⓘ Manual</button>
+    <button id="pDash" type="button" class="pp-btn"><i class="fa fa-home"></i> Dashboard</button>
+    <button id="pHelp" type="button" class="pp-btn"><i class="fa fa-info-circle"></i> Manual</button>
   </div>
-  <button id="pick">Choose file…</button>
+  <button id="pick" type="button" class="pp-btn"><i class="fa fa-folder-open-o"></i> Choose file…</button>
   <input type="file" id="fileInput" accept=".gpx" multiple hidden>
   <div style="margin-top:6px;color:#6b7785;font-size:12px">or drag the file on the map</div>
   <label><input type="checkbox" id="persist"> Remember in this browser</label>
   <ul id="list"></ul>
-  <button id="export" style="margin-top:10px" hidden>Export as 1 GPX</button>
-  <button id="clear" style="margin-top:10px" hidden>Clear all</button>
+  <button id="export" type="button" class="pp-btn" style="margin-top:10px" hidden><i class="fa fa-upload"></i> Export as 1 GPX</button>
+  <button id="clear" type="button" class="pp-btn pp-del" style="margin-top:10px" hidden><i class="fa fa-trash"></i> Clear all</button>
   <div id="msg" role="status"></div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Leaflet.awesome-markers/2.0.2/leaflet.awesome-markers.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.js"></script>
 <script src="gpx-map.js"></script>
+<script src="poi-cluster.js"></script>
+<script src="symbol-picker.js"></script>
 <script src="csv-import.js"></script>
+<script src="csv-export.js"></script>
 <script src="poi-tree.js"></script>
 <script src="poi-table.js"></script>
+<script src="poi-color.js"></script>
 <script src="gpi.js"></script>
 <script src="kml-import.js"></script>
-<script src="poi-color.js"></script>
 <script src="poi-core.js"></script>
 <script src="poi-search.js"></script>
 <script src="poi-select.js"></script>
+<script src="track-edit.js"></script>
+<script src="elevation-profile.js"></script>
+
 
 <!-- ======================= DASHBOARD LOGIC (must be last) ======================= -->
 <script>
@@ -235,9 +242,9 @@ dialog#hb::backdrop{background:rgba(16,24,40,.5)}
       const dot = document.createElement('i'); dot.style.background = f.color;
       const nm = document.createElement('span'); nm.className = 'n'; nm.textContent = f.name;
       const ct = document.createElement('small'); ct.textContent = f.wpts.length + ' POIs' + (f.lines.length ? ', ' + f.lines.length + ' tracks' : '');
-      const show = document.createElement('button'); show.type = 'button'; show.textContent = 'Show'; show.title = 'Show on the map';
+      const show = G.button('eye', 'Show', { title: 'Show on the map' });
       show.onclick = () => { setView(false); if (f.group) G.map.fitBounds(f.group.getBounds().pad(.1)); };
-      const rm = document.createElement('button'); rm.type = 'button'; rm.textContent = '×'; rm.title = 'Remove';
+      const rm = G.button('times', '', { cls: 'pp-del', title: 'Remove' });
       rm.onclick = () => G.removeFile(f);
       row.append(dot, nm, ct, show, rm); box.appendChild(row);
     });
