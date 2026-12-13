@@ -38,7 +38,8 @@
     'restroom': 'purple',
     'picnic area': 'green',
     'car': 'cadetblue',
-    'waterfall': 'blue'
+    'waterfall': 'blue',
+    'mountain pass' : 'green'
   };
 
   // Automatische symbooltoekenning op basis van de POI-naam.

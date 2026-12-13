@@ -111,6 +111,13 @@ L.control.layers(baseMaps, overlayMaps, {
 const COLORS = ['#d93025', '#1a73e8', '#188038', '#e37400', '#9334e6', '#00838f'];
 const KEY = 'gpxMapFiles';
 let files = [];            // [{name, color, wpts:[], lines:[[[lat,lon],...]], group}]
+
+// Kleur voor een nieuwe laag: de eerste kleur uit COLORS die nog door geen enkele laag
+// wordt gebruikt, zodat twee geladen tracks niet snel dezelfde kleur krijgen.
+function nextColor() {
+  const used = new Set(files.map(f => String(f.color || '').toLowerCase()));
+  return COLORS.find(c => !used.has(c.toLowerCase())) || COLORS[files.length % COLORS.length];
+}
 const changeHooks = [];    // functions from plugins, called whenever the file list changes
 const waypointAddHooks = [];
 
@@ -175,7 +182,8 @@ function cssColorToArgb(css) {
 function markerColor(f, w) {
   if (w && w.color && PIN_COLORS.some(c => c[0] === w.color)) return w.color;   // eigen kleur van het punt
   const i = COLORS.indexOf(f.color);                                            // anders kleur van het bestand
-  return AWESOME_COLORS[i >= 0 ? i : 1];
+  if (i >= 0) return AWESOME_COLORS[i];
+  return paletteNameForCss(f.color) || AWESOME_COLORS[1];                       // laagkleur uit het pin-palet
 }
 
 // Willekeurige GPX-kleuren kunnen niet als markerColor aan AwesomeMarkers
@@ -216,7 +224,15 @@ function paletteNameForCss(css) {
 }
 
 function makeIcon(f, w) {
-  const customCss = w && (w.colorCss || w.gpxColorCss);
+  let customCss = w && (w.colorCss || w.gpxColorCss);
+
+  // Punt zonder eigen kleur in een laag met een zelfgekozen (vrije) kleur:
+  // de marker krijgt dan dezelfde kleur als de track.
+  const ownColor = w && w.color && PIN_COLORS.some(c => c[0] === w.color);
+  if (!customCss && !ownColor && f && f.color &&
+      COLORS.indexOf(f.color) < 0 && !paletteNameForCss(f.color)) {
+    customCss = f.color;
+  }
 
   // Een kleur uit het palet (ook als die uit een GPX-bestand komt) gebruikt dezelfde
   // marker-vorm als alle andere punten. Alleen echt vreemde kleuren krijgen een eigen icoon.
@@ -875,7 +891,7 @@ function copyWaypointToNewLayer(sourceFile, sourceWaypoint, newName) {
 
   const newFile = {
     name: newName,
-    color: COLORS[files.length % COLORS.length],
+    color: nextColor(),
     wpts: [copy],
     lines: [],
     routes: [],
@@ -993,7 +1009,12 @@ function renderList() {
   files.forEach((f, i) => {
     const li = document.createElement('li');
     const dot = document.createElement('span');
-    dot.style.cssText = 'width:10px;height:10px;border-radius:50%;background:' + f.color;
+    dot.className = 'lc';
+    dot.style.background = f.color;
+    dot.title = 'Change the colour of this layer';
+    dot.tabIndex = 0;
+    dot.onclick = e => { e.stopPropagation(); openLayerColorPicker(f, dot); };
+    dot.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLayerColorPicker(f, dot); } };
     const nm = document.createElement('span');
     nm.className = 'nm'; nm.textContent = f.name; nm.title = f.name;
     const ct = document.createElement('span');
@@ -1037,6 +1058,126 @@ function renderList() {
   changeHooks.forEach(fn => { try { fn(); } catch (e) { console.error(e); } });
 }
 
+/* ---------- Kleur van een laag (track, route en markers) wijzigen ---------- */
+function setLayerColor(f, color) {
+  if (!files.includes(f) || !/^#[0-9a-f]{6}$/i.test(String(color || ''))) return;
+  f.color = color;
+  draw(f);
+  renderList();
+  save();
+}
+
+// Swatches: de kleuren van nieuwe lagen + het palet van de POI-editor (zelfde kleuren als de pins)
+function layerColorChoices() {
+  const seen = new Set(), out = [];
+  COLORS.concat(Object.values(PIN_COLOR_HEX)).forEach(c => {
+    const k = c.toLowerCase();
+    if (k === '#ffffff' || seen.has(k)) return;    // wit is onzichtbaar als track
+    seen.add(k); out.push(c);
+  });
+  return out;
+}
+
+function closeLayerColorPicker() {
+  const old = document.getElementById('layerColorPop');
+  if (old) {
+    old.remove();
+    // Alleen een voorbeeld bekeken, niets gekozen: oude kleur terugzetten
+    if (old._preview && !old._done && files.includes(old._file)) { draw(old._file); renderList(); }
+  }
+  document.removeEventListener('mousedown', layerColorOutside, true);
+  document.removeEventListener('keydown', layerColorEsc, true);
+}
+function layerColorOutside(e) {
+  const pop = document.getElementById('layerColorPop');
+  if (pop && !pop.contains(e.target)) closeLayerColorPicker();
+}
+function layerColorEsc(e) { if (e.key === 'Escape') closeLayerColorPicker(); }
+
+function ensureColorPopStyles() {
+  if (document.getElementById('layerColorStyles')) return;
+  const st = document.createElement('style');
+  st.id = 'layerColorStyles';
+  st.textContent = `
+    #layerColorPop { position: fixed; z-index: 10000; background: #fff; border-radius: 8px; padding: 10px;
+      box-shadow: 0 4px 18px rgba(0,0,0,.28); font: 12px/1.4 Arial, Helvetica, sans-serif; color: #333; width: 196px; }
+    #layerColorPop .lcp-t { font-weight: bold; margin-bottom: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #layerColorPop .lcp-g { display: grid; grid-template-columns: repeat(6, 24px); gap: 6px; }
+    #layerColorPop .lcp-s { width: 24px; height: 24px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
+      box-shadow: inset 0 0 0 1px rgba(0,0,0,.2); }
+    #layerColorPop .lcp-s:hover { transform: scale(1.15); }
+    #layerColorPop .lcp-s.sel { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #1a73e8; }
+    #layerColorPop .lcp-c { display: flex; align-items: center; gap: 8px; margin-top: 10px; cursor: pointer; }
+    #layerColorPop .lcp-o { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0 0 8px; padding: 4px 6px;
+      border: 1px solid #ddd; border-radius: 4px; background: #fff; font: inherit; color: #333; cursor: pointer; text-align: left; }
+    #layerColorPop .lcp-o:hover { background: #eef3fb; border-color: #1a73e8; }
+    #layerColorPop .lcp-o.sel { border-color: #1a73e8; box-shadow: 0 0 0 1px #1a73e8; }
+    #layerColorPop .lcp-o span { flex: none; width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0,0,0,.2); }
+    #layerColorPop .lcp-c input { width: 34px; height: 24px; padding: 0; border: 1px solid #ccc; border-radius: 4px; cursor: pointer; background: none; }`;
+  document.head.appendChild(st);
+}
+
+function openLayerColorPicker(f, anchor) {
+  const wasOpenFor = document.getElementById('layerColorPop');
+  const same = wasOpenFor && wasOpenFor._file === f;
+  closeLayerColorPicker();
+  if (same) return;                                  // tweede klik op de stip sluit de kiezer
+
+  ensureColorPopStyles();
+
+  const pop = document.createElement('div');
+  pop.id = 'layerColorPop';
+  pop._file = f;
+  const t = document.createElement('div');
+  t.className = 'lcp-t';
+  t.textContent = 'Colour: ' + f.name;
+  t.title = f.name;
+  const grid = document.createElement('div');
+  grid.className = 'lcp-g';
+  const cur = String(f.color || '').toLowerCase();
+  layerColorChoices().forEach(c => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'lcp-s' + (c.toLowerCase() === cur ? ' sel' : '');
+    b.style.background = c;
+    const name = paletteNameForCss(c);
+    b.title = name ? name + ' (' + c + ')' : c;
+    b.onclick = () => { pop._done = true; closeLayerColorPicker(); setLayerColor(f, c); };
+    grid.appendChild(b);
+  });
+
+  // Vrije kleur via de kleurkiezer van de browser (live voorbeeld tijdens het kiezen)
+  const custom = document.createElement('label');
+  custom.className = 'lcp-c';
+  const inp = document.createElement('input');
+  inp.type = 'color';
+  inp.value = /^#[0-9a-f]{6}$/i.test(f.color) ? f.color : '#1a73e8';
+  inp.oninput = () => {
+    pop._preview = true;
+    if (f.group) f.group.eachLayer(l => {
+      if (l instanceof L.Polyline) l.setStyle({ color: inp.value });
+    });
+    anchor.style.background = inp.value;
+  };
+  inp.onchange = () => { pop._done = true; closeLayerColorPicker(); setLayerColor(f, inp.value); };
+  custom.append(inp, 'Other colour…');
+
+  pop.append(t, grid, custom);
+  document.body.appendChild(pop);
+
+  // Plaats de kiezer naast de stip, binnen het venster
+  const r = anchor.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let left = r.left, top = r.bottom + 6;
+  if (left + pw > window.innerWidth - 8) left = window.innerWidth - pw - 8;
+  if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 6);
+  pop.style.left = Math.max(8, left) + 'px';
+  pop.style.top = top + 'px';
+
+  // de mousedown van de klik die de kiezer opende is al voorbij, dus direct luisteren kan
+  document.addEventListener('mousedown', layerColorOutside, true);
+  document.addEventListener('keydown', layerColorEsc, true);
+}
+
 /* ---------- Lagen aan/uit zetten ---------- */
 function setLayerVisible(f, on) {
   if (!files.includes(f)) return;
@@ -1060,7 +1201,10 @@ function ensureLayerTools() {
     #layerTools a:hover { text-decoration: underline; }
     #list li.off .nm, #list li.off .ct { opacity: .45; }
     #list .lv { margin: 0; cursor: pointer; }
-    #list .zm, #list .rm { padding: 1px 6px; line-height: 1.2; }`;
+    #list .zm, #list .rm { padding: 1px 6px; line-height: 1.2; }
+    #list .lc { flex: none; width: 12px; height: 12px; border-radius: 50%; cursor: pointer;
+      box-shadow: 0 0 0 1px rgba(0,0,0,.25); transition: transform .1s; }
+    #list .lc:hover, #list .lc:focus { transform: scale(1.35); outline: none; box-shadow: 0 0 0 2px #1a73e8; }`;
   document.head.appendChild(style);
 
   const box = document.createElement('div');
@@ -1175,7 +1319,7 @@ function registerSymbol(name, icon) {
 function addWaypointFile(name, wpts, lines, routes) {
   const f = {
     name,
-    color: COLORS[files.length % COLORS.length],
+    color: nextColor(),
     wpts: wpts || [],
     lines: lines || [],
     routes: routes || [],       // 4th parameter (e.g. poi-db.js): a layer with a route is built in one go
@@ -1207,6 +1351,9 @@ window.GpxMap = {
   selectPoint,   // used by poi-tree.js
   deselect,      // used by poi-tree.js
   setLayerVisible,
+  askFileName,     // naamdialoog: GpxMap.askFileName('naam', '.gpx').then(n => ...)
+  exportBaseName,  // standaardnaam: actieve laag + datum
+  setLayerColor,   // kleur van een laag wijzigen: GpxMap.setLayerColor(f, '#rrggbb')
   makeWpt,
   registerSymbol,
   button: makeButton,
@@ -1256,7 +1403,7 @@ function addFile(name, text) {
 
   const f = {
     name,
-    color: COLORS[files.length % COLORS.length],
+    color: nextColor(),
     wpts,
     lines,
     routes,
@@ -1655,17 +1802,108 @@ function buildGpx() {
 
 function exportGpx() {
   if (!files.length) return;
-  const d = new Date();
-  const stamp = String(d.getDate()).padStart(2, '0') + String(d.getMonth() + 1).padStart(2, '0') + d.getFullYear();
   const blob = new Blob([buildGpx()], { type: 'application/gpx+xml' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'merged_' + stamp + '.gpx';
+  a.download = exportBaseName() + '.gpx';
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+/* ---------- Bestandsnaam kiezen bij opslaan ---------- */
+// De "actieve" laag: de laag van het geselecteerde punt, anders (in de bewerkmodus) de doellaag,
+// anders de eerste zichtbare laag, anders de eerste laag.
+function activeLayer() {
+  if (selected && files.includes(selected.f)) return selected.f;
+  if (editMode) {
+    const t = $('edTarget'), i = t ? Number(t.value) : -1;
+    if (i >= 0 && files[i]) return files[i];
+  }
+  return files.find(f => !f.hidden) || files[0] || null;
+}
+
+// Standaardnaam: laagnaam (zonder extensie) + datum, bv. "Treffen am Ossiacher See_12122026"
+function exportBaseName() {
+  const d = new Date();
+  const stamp = String(d.getDate()).padStart(2, '0') + String(d.getMonth() + 1).padStart(2, '0') + d.getFullYear();
+  const f = activeLayer();
+  const base = f ? String(f.name || '').replace(/\.(gpx|kml|kmz|csv|gpi|fit|tcx|geojson|json)$/i, '').trim() : '';
+  return safeFileName(base || 'export') + '_' + stamp;
+}
+
+function safeFileName(n) {
+  return String(n || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim();
+}
+
+// Toont een dialoog waarin de gebruiker de bestandsnaam kan aanpassen.
+// Geeft een Promise met de volledige naam (met extensie), of null bij Annuleren.
+function askFileName(defaultName, ext) {
+  ext = ext || '';
+  return new Promise(resolve => {
+    const dlg = document.createElement('dialog');
+    dlg.id = 'saveNameDlg';
+    dlg.style.cssText = 'border:0;border-radius:8px;padding:18px;width:min(440px,92vw);box-shadow:0 4px 20px rgba(0,0,0,.3);font:14px Arial,sans-serif;color:#222;';
+    dlg.innerHTML =
+      '<form method="dialog">' +
+      '<div style="font-weight:bold;font-size:15px;margin-bottom:10px">Save file as</div>' +
+      '<div style="display:flex;align-items:center;gap:6px">' +
+      '<input id="saveNameInp" type="text" style="flex:1;min-width:0;padding:6px 8px;font:inherit;border:1px solid #bbb;border-radius:4px">' +
+      '<span id="saveNameExt" style="color:#666"></span></div>' +
+      '<div id="saveNameErr" style="color:#b3261e;font-size:12px;min-height:16px;margin-top:4px"></div>' +
+      '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">' +
+      '<button type="button" class="pp-btn" value="cancel" id="saveNameNo">Cancel</button>' +
+      '<button type="submit" class="pp-btn pp-primary" value="ok" id="saveNameOk"><i class="fa fa-download"></i> Save</button>' +
+      '</div></form>';
+    document.body.appendChild(dlg);
+    const inp = dlg.querySelector('#saveNameInp');
+    dlg.querySelector('#saveNameExt').textContent = ext;
+    inp.value = defaultName;
+    let result = null;
+    dlg.querySelector('#saveNameNo').onclick = () => dlg.close();
+    dlg.querySelector('form').onsubmit = e => {
+      const n = safeFileName(inp.value).replace(new RegExp(ext.replace('.', '\\.') + '$', 'i'), '');
+      if (!n) { e.preventDefault(); dlg.querySelector('#saveNameErr').textContent = 'Please enter a name.'; return; }
+      result = n + ext;
+    };
+    dlg.addEventListener('close', () => { dlg.remove(); resolve(result); });
+    dlg.showModal();
+    inp.focus();
+    inp.select();
+  });
+}
+
+// Alle downloads van gpx-map.js en de plug-ins (GPX, GPI, CSV, ...) lopen via een <a download>.
+// Die klik wordt hier onderschept, zodat er altijd eerst de naamdialoog verschijnt.
+(function interceptDownloads() {
+  const origClick = HTMLAnchorElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () {
+    const href = this.href || '';
+    if (!this.hasAttribute('download') || this._nameAsked || !/^(blob|data):/.test(href)) {
+      return origClick.apply(this, arguments);
+    }
+    const proposed = this.getAttribute('download') || '';
+    const m = /(\.[a-z0-9]{1,5})$/i.exec(proposed);
+    const ext = m ? m[1].toLowerCase() : '';
+    // De plug-ins geven de blob-URL na ca. 1 s vrij; haal de inhoud daarom meteen op.
+    const content = fetch(href).then(r => r.blob());
+    content.catch(() => {});
+    askFileName(exportBaseName(), ext).then(name => {
+      if (!name) return;
+      content.then(blob => {
+        const a = document.createElement('a');
+        a._nameAsked = true;
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        document.body.appendChild(a);
+        origClick.call(a);
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      }).catch(e => { console.error(e); msg('Saving failed: ' + e.message); });
+    });
+  };
+})();
 
 /* ---------- Bewerken (zijbalk) ---------- */
 let editMode = false;
@@ -1718,9 +1956,18 @@ function buildForm() {
   clab.dataset.k = 'color';
   const csel = document.createElement('select');
   csel.id = 'ed_color';
+  csel.hidden = true;                    // bewaart de waarde; je kiest via de knop hieronder
+  csel.style.display = 'none';           // ook verbergen als de CSS selects zichtbaar maakt
   csel.add(new Option('(color of the file)', ''));
   PIN_COLORS.forEach(([v, l]) => csel.add(new Option(l, v)));
-  clab.appendChild(csel);
+  const cbtn = document.createElement('button');
+  cbtn.type = 'button';
+  cbtn.id = 'ed_colorBtn';
+  cbtn.className = 'pp-btn';
+  cbtn.style.cssText = 'display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;margin-top:3px;text-align:left;';
+  cbtn.innerHTML = '<span class="pc-dot" style="flex:none;width:16px;height:16px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)"></span><span class="pc-lbl"></span>';
+  cbtn.onclick = e => { e.preventDefault(); openPinColorPicker(cbtn); };
+  clab.append(csel, cbtn);
   box.appendChild(clab);
   // Alleen voor routepunten: type wijzigen
   const tlab = document.createElement('label');
@@ -1745,6 +1992,105 @@ function getVal(w, k) {
   return w[k] === undefined || w[k] === null ? '' : w[k];
 }
 
+/* ---------- Pin color in de editor: zelfde kleurkiezer als bij de lagen ---------- */
+// CSS-kleur en omschrijving van een waarde van #ed_color ('' = kleur van de laag, '__gpx__', palet-naam of #rrggbb)
+function pinColorInfo(v) {
+  const f = selected && selected.f, w = selected && selected.w;
+  if (!v) return { css: (f && f.color) || '#1a73e8', label: '(color of the file)' };
+  if (v === '__gpx__') {
+    const css = (w && (w.colorCss || w.gpxColorCss)) || '#888';
+    return { css, label: 'Keep current colour (' + css.toUpperCase() + ')' };
+  }
+  if (PIN_COLOR_HEX[v]) {
+    const p = PIN_COLORS.find(c => c[0] === v);
+    return { css: PIN_COLOR_HEX[v], label: p ? p[1] : v };
+  }
+  return { css: v, label: 'Own colour ' + v.toUpperCase() };
+}
+
+function setPinColorValue(v) {
+  const sel = $('ed_color');
+  if (v && !Array.from(sel.options).some(o => o.value === v)) {
+    sel.add(new Option(v.toUpperCase(), v));     // vrije kleur (#rrggbb)
+  }
+  sel.value = v;
+  updatePinColorButton();
+}
+
+function updatePinColorButton() {
+  const btn = $('ed_colorBtn');
+  if (!btn) return;
+  const info = pinColorInfo($('ed_color').value);
+  btn.querySelector('.pc-dot').style.background = info.css;
+  btn.querySelector('.pc-lbl').textContent = info.label;
+}
+
+function openPinColorPicker(anchor) {
+  const open = document.getElementById('layerColorPop');
+  const same = open && open._pin;
+  closeLayerColorPicker();
+  if (same) return;
+  ensureColorPopStyles();
+
+  const sel = $('ed_color');
+  const cur = sel.value;
+  const pick = v => { pop._done = true; closeLayerColorPicker(); setPinColorValue(v); };
+
+  const pop = document.createElement('div');
+  pop.id = 'layerColorPop';
+  pop._pin = true;
+  const t = document.createElement('div');
+  t.className = 'lcp-t';
+  t.textContent = 'Pin color';
+
+  // Bovenaan: "kleur van de laag" en, indien aanwezig, de bestaande GPX-kleur
+  const opts = [''];
+  if (Array.from(sel.options).some(o => o.value === '__gpx__')) opts.push('__gpx__');
+  const rows = opts.map(v => {
+    const info = pinColorInfo(v);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'lcp-o' + (v === cur ? ' sel' : '');
+    const dot = document.createElement('span');
+    dot.style.background = info.css;
+    b.append(dot, info.label);
+    b.onclick = () => pick(v);
+    return b;
+  });
+
+  const grid = document.createElement('div');
+  grid.className = 'lcp-g';
+  PIN_COLORS.forEach(([v, l]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'lcp-s' + (v === cur ? ' sel' : '');
+    b.style.background = PIN_COLOR_HEX[v];
+    b.title = l;
+    b.onclick = () => pick(v);
+    grid.appendChild(b);
+  });
+
+  const custom = document.createElement('label');
+  custom.className = 'lcp-c';
+  const inp = document.createElement('input');
+  inp.type = 'color';
+  inp.value = /^#[0-9a-f]{6}$/i.test(pinColorInfo(cur).css) ? pinColorInfo(cur).css : '#1a73e8';
+  inp.onchange = () => pick(inp.value.toLowerCase());
+  custom.append(inp, 'Other colour…');
+
+  pop.append(t, ...rows, grid, custom);
+  document.body.appendChild(pop);
+
+  const r = anchor.getBoundingClientRect(), pw = pop.offsetWidth, ph = pop.offsetHeight;
+  let left = r.left, top = r.bottom + 6;
+  if (left + pw > window.innerWidth - 8) left = window.innerWidth - pw - 8;
+  if (top + ph > window.innerHeight - 8) top = Math.max(8, r.top - ph - 6);
+  pop.style.left = Math.max(8, left) + 'px';
+  pop.style.top = top + 'px';
+  document.addEventListener('mousedown', layerColorOutside, true);
+  document.addEventListener('keydown', layerColorEsc, true);
+}
+
 // Een routepunt (via / shaping / gewoon) heeft viaPoint/shapingPoint-eigenschappen; een POI niet.
 function isRoutePoint(w) { return !!w && ('viaPoint' in w); }
 
@@ -1763,6 +2109,7 @@ function adaptFormToPoint(w) {
     l.style.display = rp ? (wptOnly.includes(k) ? 'none' : '') : (k === 'ptype' ? 'none' : '');
   });
   $('edGeo').style.display = rp ? 'none' : '';
+  if ($('edCopy')) $('edCopy').style.display = rp ? 'none' : '';    // kopiëren kan alleen bij POI's
   if (rp) $('ed_ptype').value = w.viaPoint ? 'via' : w.shapingPoint ? 'shp' : 'pt';
 }
 
@@ -1771,9 +2118,10 @@ function fillForm(w) {
   adaptFormToPoint(w);
 
   const colorSelect = $('ed_color');
-  const importedOption = Array.from(colorSelect.options)
-    .find(option => option.value === '__gpx__');
-  if (importedOption) importedOption.remove();
+  Array.from(colorSelect.options)
+    .filter(option => option.value === '__gpx__' || option.value.startsWith('#'))
+    .forEach(option => option.remove());
+  if (document.getElementById('layerColorPop')) closeLayerColorPicker();
 
   if (PIN_COLORS.some(c => c[0] === w.color)) {
     colorSelect.value = w.color;
@@ -1783,6 +2131,7 @@ function fillForm(w) {
   } else {
     colorSelect.value = '';
   }
+  updatePinColorButton();
 }
 
 function makeAddr(w) {
@@ -1880,6 +2229,12 @@ function applyForm() {
       w.gpxColorCss = css;
       w.colorCss = css;
       w.color = selectedColor;
+    } else if (/^#[0-9a-f]{6}$/i.test(selectedColor)) {
+      // Vrije kleur uit "Other colour…": eigen marker in die kleur
+      w.gpxColor = cssColorToArgb(selectedColor);
+      w.gpxColorCss = selectedColor;
+      w.colorCss = selectedColor;
+      delete w.color;
     } else {
       // Terug naar de kleur van de laag: expliciete GPX-/pin-kleur wissen.
       delete w.gpxColor;
@@ -1969,7 +2324,7 @@ function onMapClickEdit(e) {
   if (mapAction === 'add') {
     let f = files[Number($('edTarget').value)];
     if (!f) {
-      f = { name: 'New points.gpx', color: COLORS[files.length % COLORS.length], wpts: [], lines: [], routes:[], group: null };
+      f = { name: 'New points.gpx', color: nextColor(), wpts: [], lines: [], routes:[], group: null };
       files.push(f);
     }
     const w = { lat, lon, ele: 0, name: 'New point', desc: '', sym: '', streets: [], postal: '', city: '', country: '', phone: '', email: '', addr: '' };
@@ -2088,6 +2443,21 @@ $('edCancel').addEventListener('click', () => {
   edMsg('');
   deselect();
 });
+// Copy-knop in het Edit POI-venster (zelfde als Copy in de marker-popup).
+// Staat de knop nog niet in index.html, dan wordt hij hier na "Move" toegevoegd.
+(function addEditorCopyButton() {
+  let btn = $('edCopy');
+  if (!btn) {
+    btn = makeButton('clone', 'Copy', { title: 'Copy this POI to a layer…' });
+    btn.id = 'edCopy';
+    $('edMove').after(btn);
+  }
+  btn.addEventListener('click', () => {
+    if (!selected || !files.includes(selected.f) || !selected.f.wpts.includes(selected.w)) return;
+    showCopyDialog(selected.f, selected.w);
+  });
+})();
+
 $('edMove').addEventListener('click', () => { setAction('move'); edMsg('Click on the map for the new position (Esc = cancel).'); });
 $('edAdd').addEventListener('click', () => { setAction('add'); edMsg('Click on the map to place a new point (Esc = cancel).'); });
 $('edClose').addEventListener('click', () => setEdit(false));
@@ -2104,6 +2474,76 @@ window.addEventListener('keydown', e => {
 $('persist').addEventListener('change', save);
 $('export').addEventListener('click', exportGpx);
 $('pick').addEventListener('click', () => $('fileInput').click());
+
+/* ---------- Nieuwe, lege laag (knop naast "Choose file…") ---------- */
+// De naam wordt in een dialoogvenster opgegeven. De laag is daarna het doel voor "New POI" in de bewerkmodus,
+// en wordt net als geladen bestanden bewaard (Remember in this browser) en geëxporteerd.
+function showNewLayerDialog() {
+  const dialog = document.createElement('dialog');
+  dialog.style.cssText = 'border:1px solid #aaa;border-radius:8px;padding:20px;min-width:340px;max-width:90%;' +
+    'box-shadow:0 4px 20px rgba(0,0,0,.25);font:14px Arial,Helvetica,sans-serif;';
+  const title = document.createElement('h3');
+  title.textContent = 'New layer';
+  title.style.marginTop = '0';
+  const label = document.createElement('label');
+  label.textContent = 'Name of the layer:';
+  label.style.cssText = 'display:block;margin-bottom:6px;';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.style.cssText = 'width:100%;box-sizing:border-box;padding:8px;margin-bottom:6px;font:inherit;';
+  let n = 1;
+  while (files.some(f => f.name.toLowerCase() === ('new layer ' + n + '.gpx'))) n++;
+  input.value = 'New layer ' + n;
+  const err = document.createElement('div');
+  err.style.cssText = 'color:#b3261e;font-size:12px;min-height:16px;margin-bottom:8px;';
+  const buttons = document.createElement('div');
+  buttons.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;';
+  const cancel = makeButton('times', 'Cancel');
+  const ok = makeButton('check', 'Create', { cls: 'pp-primary' });
+  buttons.append(cancel, ok);
+  dialog.append(title, label, input, err, buttons);
+  document.body.appendChild(dialog);
+
+  const create = () => {
+    let name = input.value.trim().replace(/[\\/:*?"<>|]+/g, '');
+    if (!name) { err.textContent = 'Give the layer a name.'; input.focus(); return; }
+    if (!/\.[a-z0-9]{2,4}$/i.test(name)) name += '.gpx';
+    if (files.some(f => f.name.toLowerCase() === name.toLowerCase())) { err.textContent = 'There is already a layer with this name.'; input.focus(); return; }
+    dialog.close();
+    const f = addWaypointFile(name, [], [], []);
+    const sel = $('edTarget');                              // new POIs go to this layer
+    if (sel) sel.value = String(files.indexOf(f));
+    msg('New layer added: ' + name + '. Use Edit → New POI to add points.');
+  };
+  cancel.addEventListener('click', () => dialog.close());
+  ok.addEventListener('click', create);
+  input.addEventListener('keydown', e => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); create(); }
+  });
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
+  dialog.showModal();
+  input.select();
+}
+
+(function addNewLayerButton() {
+  const pick = $('pick');
+  if (!pick || $('newLayer')) return;
+  const b = makeButton('plus', 'New layer', { title: 'Make a new, empty layer' });
+  b.id = 'newLayer';
+  b.style.marginLeft = '6px';
+  b.addEventListener('click', showNewLayerDialog);
+  pick.insertAdjacentElement('afterend', b);
+  // ook op het dashboard (startpagina), want zonder lagen ligt dat over de kaart
+  const dRow = document.querySelector('#dashView .d-row');
+  if (dRow && !$('dNewLayer')) {
+    const d = makeButton('plus', 'New layer', { title: 'Make a new, empty layer' });
+    d.id = 'dNewLayer';
+    d.addEventListener('click', showNewLayerDialog);
+    dRow.appendChild(d);
+  }
+})();
 $('fileInput').addEventListener('change', e => { handleFiles(e.target.files); e.target.value = ''; });
 $('clear').addEventListener('click', () => {
   files.forEach(f => f.group && f.group.remove());

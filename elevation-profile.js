@@ -228,6 +228,7 @@ SOFTWARE.
 
     if (same && st.mode === 'trim') { vline(st.trimA, '#188038', 'A'); vline(st.trimB, '#b3261e', 'B'); }
     if (same && st.mode === 'start') vline(st.startIdx, '#188038', 'S');
+    if (same && st.mode === 'split') vline(st.splitIdx, '#e37400', '\u2702');
 
     // title
     const cl = climb(P);

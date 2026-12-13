@@ -55,8 +55,89 @@
   .pt-x{border:0;background:none;color:#b3261e;font-weight:bold;cursor:pointer}
   .pt-foot{padding:10px 14px;border-top:1px solid #dde3ea;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .pt-foot .st{margin-left:auto;color:#6b7785}
-  .pt-foot .st.err{color:#b3261e}`;
+  .pt-foot .st.err{color:#b3261e}
+  /* CSV export bar */
+  .pt-exp{flex-basis:100%;display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding-top:2px}
+  .pt-exp label{display:inline-flex;gap:5px;align-items:center;cursor:pointer;white-space:nowrap}
+  .pt-exp select{font:inherit;padding:5px 6px;border:1px solid #b8c0c8;border-radius:4px}
+  .pt-exp .pt-save{background:#1f4e79!important;border-color:#1f4e79!important;color:#fff;font-weight:bold}
+  .pt-exp .pt-save:hover{background:#163a5a!important}
+  /* resizable columns */
+  .pt-wrap td input{min-width:40px}
+  .pt-rs{position:absolute;top:0;right:-4px;width:8px;height:100%;cursor:col-resize;z-index:3;user-select:none}
+  .pt-rs:hover,.pt-rs.on{background:rgba(26,115,232,.35)}
+  body.pt-resizing,body.pt-resizing *{cursor:col-resize!important;user-select:none!important}`;
   document.head.appendChild(css);
+
+  /* ---------- CSV export (same options as the stand-alone CSV editor) ---------- */
+  const CSV_KEY = 'poiTable.csv', W_KEY = 'poiTable.colWidths';
+  const load = (k, d) => { try { return Object.assign(d, JSON.parse(localStorage.getItem(k) || '{}')); } catch (e) { return d; } };
+  const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode */ } };
+  const csvOpt = load(CSV_KEY, { delim: ',', header: true, bom: false });
+
+  const exportBar = () => `
+    <div class="pt-exp">
+      <label>Delimiter <select id="ptDelim">
+        <option value=",">, comma</option><option value=";">; semicolon</option>
+        <option value="&#9;">Tab</option><option value="|">| pipe</option></select></label>
+      <label><input type="checkbox" id="ptHdr"> First row is header</label>
+      <label><input type="checkbox" id="ptBom"> Add BOM (Excel)</label>
+      <button type="button" id="ptSave" class="pt-save" title="Save the rows shown (all pages, current filter) as a CSV file">⬇ Save CSV</button>
+    </div>`;
+
+  function wireExport(onSave) {
+    const d = ov.querySelector('#ptDelim'), h = ov.querySelector('#ptHdr'), b = ov.querySelector('#ptBom');
+    d.value = csvOpt.delim; h.checked = csvOpt.header; b.checked = csvOpt.bom;
+    const keep = () => { csvOpt.delim = d.value; csvOpt.header = h.checked; csvOpt.bom = b.checked; store(CSV_KEY, csvOpt); };
+    [d, h, b].forEach(x => x.addEventListener('change', keep));
+    ov.querySelector('#ptSave').onclick = onSave;
+  }
+
+  function saveCsv(head, rows, fileName) {
+    const d = csvOpt.delim;
+    const cell = v => { v = String(v ?? ''); return (v.includes(d) || /["\r\n]/.test(v)) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    const all = csvOpt.header ? [head].concat(rows) : rows;
+    const txt = (csvOpt.bom ? '﻿' : '') + all.map(r => r.map(cell).join(d)).join('\r\n') + '\r\n';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' }));
+    a.download = fileName.replace(/[\\/:*?"<>|]+/g, '_') + '.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    status('CSV saved: ' + rows.length + ' rows (current table values).');
+  }
+
+  /* ---------- Resizable columns (drag the right edge of a header; double-click = default width) ---------- */
+  const colW = load(W_KEY, {});
+  const DEF_W = { desc: 320 };
+  const thAttr = key => {
+    const w = colW[key] || DEF_W[key.split(':')[1]];
+    return ' data-col="' + key + '"' + (w ? ' style="width:' + w + 'px;min-width:' + w + 'px;max-width:' + w + 'px"' : '');
+  };
+  const handle = '<span class="pt-rs" title="Drag to resize, double-click for default width"></span>';
+  function setW(th, w) {
+    th.style.width = th.style.minWidth = th.style.maxWidth = w ? w + 'px' : '';
+  }
+  function wireResize(tbl) {
+    tbl.addEventListener('mousedown', e => {
+      const hd = e.target.closest('.pt-rs'); if (!hd || e.button !== 0) return;
+      e.preventDefault();
+      const th = hd.parentElement, key = th.dataset.col, x0 = e.clientX, w0 = th.getBoundingClientRect().width;
+      hd.classList.add('on'); document.body.classList.add('pt-resizing');
+      const move = ev => setW(th, Math.max(40, Math.round(w0 + ev.clientX - x0)));
+      const up = () => {
+        document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up);
+        hd.classList.remove('on'); document.body.classList.remove('pt-resizing');
+        colW[key] = Math.round(th.getBoundingClientRect().width); store(W_KEY, colW);
+      };
+      document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+    });
+    tbl.addEventListener('dblclick', e => {
+      const hd = e.target.closest('.pt-rs'); if (!hd) return;
+      const th = hd.parentElement, key = th.dataset.col;
+      delete colW[key]; store(W_KEY, colW);
+      setW(th, DEF_W[key.split(':')[1]] || 0);
+    });
+  }
 
   /* ---------- Editor ---------- */
   function openEditor(files, presetSym) {
@@ -78,6 +159,7 @@
           ${single ? '' : '<select id="ptLayerF" title="Filter on layer"></select>'}
           <select id="ptSymF" title="Filter on symbol"></select>
           <button type="button" id="ptAdd" ${single ? '' : 'disabled title="Choose one layer to add POIs"'}>+ New POI</button>
+          ${exportBar()}
         </div>
         <div class="pt-wrap"><table id="ptT"></table></div>
         <div class="pt-foot">
@@ -113,8 +195,10 @@
       const last = ov.querySelector('tbody tr:last-child input'); if (last) last.focus();
     };
     $('ptApply').onclick = apply;
+    wireExport(poiCsv);
 
     const tbl = $('ptT');
+    wireResize(tbl);
     tbl.addEventListener('input', e => {
       const t = e.target;
       if (t.dataset.i === undefined) return;
@@ -166,8 +250,7 @@
     }
   }
 
-  function render() {
-    const multi = scope.length > 1;
+  function visibleIdx() {                       // indexes of the rows that pass the layer / symbol / search filter
     const idx = [];
     items.forEach((it, i) => {
       if (layerF !== '' && String(scope.indexOf(it.f)) !== layerF) return;
@@ -177,11 +260,30 @@
       }
       if (!q || Object.values(it.v).some(x => String(x).toLowerCase().includes(q))) idx.push(i);
     });
+    return idx;
+  }
+
+  function poiCsv() {
+    const multi = scope.length > 1, idx = visibleIdx();
+    if (!idx.length) { status('No rows to save.', true); return; }
+    const head = (multi ? ['Layer'] : []).concat(COLS.map(c => c[1]));
+    const rows = idx.map(i => { const it = items[i]; return (multi ? [it.f.name] : []).concat(COLS.map(([k]) => it.v[k])); });
+    let name = multi ? 'layers' : scope[0].name.replace(/\.[^.]+$/, '');
+    if (multi && layerF !== '') name = scope[+layerF].name.replace(/\.[^.]+$/, '');
+    if (symF !== '') name += '_' + (symF === '__none__' ? 'no-symbol' : (items[idx[0]].v.sym.trim() || symF));
+    if (q) name += '_filtered';
+    saveCsv(head, rows, name);
+  }
+
+  function render() {
+    const multi = scope.length > 1;
+    const idx = visibleIdx();
     const pages = Math.max(1, Math.ceil(idx.length / PAGE));
     if (page >= pages) page = pages - 1;
     const slice = idx.slice(page * PAGE, (page + 1) * PAGE);
 
-    let h = '<thead><tr><th></th>' + (multi ? '<th>Layer</th>' : '') + COLS.map(c => '<th>' + c[1] + '</th>').join('') + '</tr></thead><tbody>';
+    let h = '<thead><tr><th></th>' + (multi ? '<th' + thAttr('poi:layer') + '>Layer' + handle + '</th>' : '') +
+      COLS.map(c => '<th' + thAttr('poi:' + c[0]) + '>' + c[1] + handle + '</th>').join('') + '</tr></thead><tbody>';
     slice.forEach(i => {
       const it = items[i], bad = badCoord(it.v);
       h += '<tr><td class="i"><button class="pt-x" data-del="' + i + '" title="Delete POI">×</button></td>';
@@ -309,7 +411,7 @@
           <select id="ptTypeF" title="Filter on type" style="font:inherit;padding:5px">
             <option value="">All types</option><option value="via">Via points</option><option value="shp">Shaping points</option><option value="pt">Route points</option>
           </select>
-          <button type="button" id="ptCsv" title="Save the table as a CSV file">⬇ CSV</button>
+          ${exportBar()}
         </div>
         <div class="pt-wrap"><table id="ptT"></table></div>
         <div class="pt-foot">
@@ -328,10 +430,11 @@
     $('ptNext').onclick = () => { rPage++; renderRoute(); };
     $('ptCancel').onclick = close;
     $('ptTab').onclick = () => { if (touched && !confirm('Switch without applying? Unsaved changes in this table will be lost.')) return; close(); openEditor(files); };
-    $('ptCsv').onclick = routeCsv;
+    wireExport(routeCsv);
     $('ptApply').onclick = applyRoute;
 
     const tbl = $('ptT');
+    wireResize(tbl);
     tbl.addEventListener('input', e => {
       const t = e.target;
       if (t.dataset.i === undefined) return;
@@ -357,19 +460,26 @@
     return nr;
   }
 
-  function renderRoute() {
-    const multi = scope.length > 1, nr = routeNumbers();
+  function visibleRouteIdx() {
     const idx = [];
     rItems.forEach((it, i) => {
       if (rType && it.v.type !== rType) return;
       if (rq && ![it.v.name, it.v.desc, it.v.lat, it.v.lon, TYPE_LABEL[it.v.type], it.v.route].some(x => String(x).toLowerCase().includes(rq))) return;
       idx.push(i);
     });
+    return idx;
+  }
+
+  function renderRoute() {
+    const multi = scope.length > 1, nr = routeNumbers();
+    const idx = visibleRouteIdx();
     const pages = Math.max(1, Math.ceil(idx.length / PAGE));
     if (rPage >= pages) rPage = pages - 1;
     const slice = idx.slice(rPage * PAGE, (rPage + 1) * PAGE);
 
-    let h = '<thead><tr><th></th>' + (multi ? '<th>Layer</th>' : '') + '<th>Number</th><th>Type</th><th>Name</th><th>Description</th><th>Latitude</th><th>Longitude</th><th>Elevation</th><th>Route</th></tr></thead><tbody>';
+    const rth = (k, t) => '<th' + thAttr('rp:' + k) + '>' + t + handle + '</th>';
+    let h = '<thead><tr><th></th>' + (multi ? rth('layer', 'Layer') : '') + rth('nr', 'Number') + rth('type', 'Type') + rth('name', 'Name') +
+      rth('desc', 'Description') + rth('lat', 'Latitude') + rth('lon', 'Longitude') + rth('ele', 'Elevation') + rth('route', 'Route') + '</tr></thead><tbody>';
     slice.forEach(i => {
       const it = rItems[i], v = it.v, bad = badCoord(v);
       h += '<tr><td class="i"><button class="pt-x" data-del="' + i + '" title="Delete point">×</button></td>';
@@ -389,17 +499,13 @@
   }
 
   function routeCsv() {
-    const nr = routeNumbers();
-    const q = v => { v = String(v ?? ''); return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-    const rows = [['Number', 'Type', 'Name', 'Description', 'Latitude', 'Longitude', 'Elevation', 'Route']]
-      .concat(rItems.map(it => [nr.get(it), TYPE_LABEL[it.v.type], it.v.name, it.v.desc, it.v.lat, it.v.lon, it.v.ele, it.v.route]));
-    const blob = new Blob(['\uFEFF' + rows.map(r => r.map(q).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = (scope.length === 1 ? scope[0].name.replace(/\.[^.]+$/, '') : 'layers') + '_routepoints.csv';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    status('CSV saved (with the current table values).');
+    const nr = routeNumbers(), idx = visibleRouteIdx();
+    if (!idx.length) { status('No rows to save.', true); return; }
+    const head = ['Number', 'Type', 'Name', 'Description', 'Latitude', 'Longitude', 'Elevation', 'Route'];
+    const rows = idx.map(i => { const it = rItems[i]; return [nr.get(it), TYPE_LABEL[it.v.type], it.v.name, it.v.desc, it.v.lat, it.v.lon, it.v.ele, it.v.route]; });
+    let name = (scope.length === 1 ? scope[0].name.replace(/\.[^.]+$/, '') : 'layers') + '_routepoints';
+    if (rType) name += '_' + rType;
+    saveCsv(head, rows, name);
   }
 
   function applyRoute() {

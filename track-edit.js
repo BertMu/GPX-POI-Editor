@@ -33,6 +33,7 @@ SOFTWARE.
  *  - Direction arrows: small arrows halfway between the circles that show which way the track goes.
  *  - Change start point: treat the track as a loop; drag the green S along the track (or click on the track),
  *    then click the S (or OK). The part after the new start comes first, the part before it follows.
+ *  - Split: cut the track in two at a point (part 2 as a new layer or as a 2nd segment), e.g. for two days.
  *  - Reverse: the finish becomes the start and the other way round.
  *  - Trim: cut a part off the start or the end, or out of the middle, between the markers A and B.
  *  - Dotted line between route points: show or hide the dashed line that connects the points of a route.
@@ -93,7 +94,8 @@ SOFTWARE.
     .te-handle { box-sizing: border-box; color: #fff; border: 3px solid #fff; border-radius: 50%; box-shadow: 0 1px 6px rgba(0,0,0,.55);
       font: bold 14px/22px Arial, Helvetica, sans-serif; text-align: center; cursor: grab; }
     .te-handle.s, .te-handle.a { background: #188038; }
-    .te-handle.b { background: #b3261e; }`;
+    .te-handle.b { background: #b3261e; }
+    .te-handle.x { background: #e37400; font-size: 15px; }`;
     document.head.appendChild(css);
   }
 
@@ -141,7 +143,7 @@ SOFTWARE.
   const km = m => (m / 1000).toFixed(m < 10000 ? 2 : 1);
 
   /* ---------- Settings (kept in this browser) ---------- */
-  const opts = { km: false, dir: false, step: 'auto', all: true, routeLine: true };
+  const opts = { km: false, dir: false, step: 'auto', all: true, routeLine: true, ends: true };
   try { Object.assign(opts, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) { /* ignore */ }
   const saveOpts = () => { try { localStorage.setItem(STORE, JSON.stringify(opts)); } catch (e) { /* ignore */ } };
 
@@ -202,16 +204,29 @@ SOFTWARE.
     }
   }
 
+  // green dot at the start and red dot at the finish of a track (also of every segment after a split)
+  function markEnds(line, f, i) {
+    const label = f.name.replace(/\.[a-z0-9]{2,4}$/i, '') + (f.lines.length > 1 ? ' \u2013 segment ' + (i + 1) : '');
+    L.circleMarker(line[0], { radius: 6, color: '#fff', weight: 2, fillColor: '#188038', fillOpacity: 1 })
+      .bindTooltip('Start: ' + label).addTo(markLayer);
+    L.circleMarker(line[line.length - 1], { radius: 6, color: '#fff', weight: 2, fillColor: '#b3261e', fillOpacity: 1 })
+      .bindTooltip('Finish: ' + label).addTo(markLayer);
+  }
+
   function drawMarks() {
     markLayer.clearLayers();
-    if (!opts.km && !opts.dir) return;
+    if (!opts.km && !opts.dir && !opts.ends) return;
     let view;
     try { view = map.getBounds().pad(0.25); } catch (e) { return; }    // map not ready yet
+    const one = (f, l, i) => {
+      if (opts.km || opts.dir) markLine(l, view);
+      if (opts.ends) markEnds(l, f, i);
+    };
     if (opts.all) {
-      G.getFiles().forEach(f => { if (!f.hidden) (f.lines || []).forEach(l => { if (l && l.length > 1) markLine(l, view); }); });
+      G.getFiles().forEach(f => { if (!f.hidden) (f.lines || []).forEach((l, i) => { if (l && l.length > 1) one(f, l, i); }); });
     } else {
       const l = curLine();
-      if (l && !cur.f.hidden) markLine(l, view);
+      if (l && !cur.f.hidden) one(cur.f, l, cur.i);
     }
   }
   let markTimer = 0;
@@ -268,6 +283,7 @@ SOFTWARE.
       <label>Every <select id="teStep">
         <option value="auto">Auto</option><option value="1">1</option><option value="2">2</option><option value="5">5</option>
         <option value="10">10</option><option value="20">20</option><option value="50">50</option></select> km</label>
+      <label><input type="checkbox" id="teEnds"> Start and finish markers</label>
       <label><input type="checkbox" id="teAll"> On all tracks (off: only the chosen track)</label>
       <label id="teRouteRow"><input type="checkbox" id="teRoute"> Dotted line between route points</label>
     </fieldset>
@@ -275,6 +291,7 @@ SOFTWARE.
       <button type="button" id="teStart" class="pp-btn"><i class="fa fa-flag"></i> Change start point</button>
       <button type="button" id="teTrim" class="pp-btn"><i class="fa fa-scissors"></i> Trim</button>
       <button type="button" id="teReverse" class="pp-btn" title="Reverse the direction: the finish becomes the start"><i class="fa fa-exchange"></i> Reverse</button>
+      <button type="button" id="teSplit" class="pp-btn" title="Split the track in two, e.g. for two days"><i class="fa fa-code-fork"></i> Split</button>
       <button type="button" id="teUndo" class="pp-btn" hidden><i class="fa fa-undo"></i> Undo</button>
     </div>
     <div id="teStartBox" hidden>
@@ -282,6 +299,17 @@ SOFTWARE.
       <div class="te-btns">
         <button type="button" id="teStartOk" class="pp-btn pp-primary primary"><i class="fa fa-check"></i> OK</button>
         <button type="button" id="teStartCancel" class="pp-btn"><i class="fa fa-times"></i> Cancel</button>
+      </div>
+    </div>
+    <div id="teSplitBox" hidden>
+      <div class="te-hint">Drag the orange <b>&#9986;</b> along the track (or click on the track or in the profile) to the place where the track
+        must be split. The split point becomes the finish of part 1 and the start of part 2.</div>
+      <label><input type="radio" name="teSplitAs" value="layer" checked> Part 2 as a new layer: own colour, a separate track in the export (e.g. one per day)</label>
+      <label><input type="radio" name="teSplitAs" value="segment"> Both parts in this layer: same colour, one track with two segments in the export</label>
+      <div id="teSplitInfo" style="font-weight:bold;margin:6px 0"></div>
+      <div class="te-btns">
+        <button type="button" id="teSplitOk" class="pp-btn pp-primary primary"><i class="fa fa-check"></i> Split</button>
+        <button type="button" id="teSplitCancel" class="pp-btn"><i class="fa fa-times"></i> Cancel</button>
       </div>
     </div>
     <div id="teTrimBox" hidden>
@@ -303,12 +331,13 @@ SOFTWARE.
 
   const setMsg = (t, err) => { $('teMsg').textContent = t || ''; $('teMsg').className = err ? 'err' : ''; };
 
-  $('teKm').checked = !!opts.km; $('teDir').checked = !!opts.dir; $('teStep').value = String(opts.step); $('teAll').checked = !!opts.all; $('teRoute').checked = !!opts.routeLine;
+  $('teKm').checked = !!opts.km; $('teDir').checked = !!opts.dir; $('teStep').value = String(opts.step); $('teAll').checked = !!opts.all; $('teEnds').checked = !!opts.ends; $('teRoute').checked = !!opts.routeLine;
   if ($('teStep').value !== String(opts.step)) { $('teStep').value = 'auto'; opts.step = 'auto'; }
   $('teKm').addEventListener('change', e => { opts.km = e.target.checked; saveOpts(); drawMarks(); });
   $('teDir').addEventListener('change', e => { opts.dir = e.target.checked; saveOpts(); drawMarks(); });
   $('teStep').addEventListener('change', e => { opts.step = e.target.value; saveOpts(); drawMarks(); });
   $('teAll').addEventListener('change', e => { opts.all = e.target.checked; saveOpts(); drawMarks(); });
+  $('teEnds').addEventListener('change', e => { opts.ends = e.target.checked; saveOpts(); drawMarks(); });
   $('teRoute').addEventListener('change', e => { opts.routeLine = e.target.checked; saveOpts(); applyRouteLines(); });
 
   // start (green) and finish (red) of the chosen track, while the panel is open
@@ -373,7 +402,8 @@ SOFTWARE.
   function updateButtons() {
     const has = !!curLine();
     $('teMain').hidden = !!mode;
-    $('teStart').disabled = $('teTrim').disabled = $('teReverse').disabled = !has;
+    $('teStart').disabled = $('teTrim').disabled = $('teReverse').disabled = $('teSplit').disabled = !has;
+    $('teSplitBox').hidden = mode !== 'split';
     $('teUndo').hidden = !undoStack.length;
     $('teTrack').disabled = !!mode;
     $('teStartBox').hidden = mode !== 'start';
@@ -383,6 +413,7 @@ SOFTWARE.
   function cancelMode() {
     if (mode === 'start') exitStart();
     if (mode === 'trim') exitTrim();
+    if (mode === 'split') exitSplit();
   }
 
   // write a changed line into the file, redraw it, update the lists and save
@@ -397,6 +428,8 @@ SOFTWARE.
     while (undoStack.length) {
       const u = undoStack.pop();
       if (!G.getFiles().includes(u.f) || !u.f.lines || u.i >= u.f.lines.length) continue;   // file was removed meanwhile
+      if (u.addedFile && G.getFiles().includes(u.addedFile) && G.removeFile) G.removeFile(u.addedFile);   // split: new layer
+      if (u.addedSegment && u.f.lines[u.i + 1] === u.addedSegment) u.f.lines.splice(u.i + 1, 1);       // split: 2nd segment
       u.f.lines[u.i] = u.line;
       cur = { f: u.f, i: u.i };
       G.addWaypointsToFile(u.f, []);
@@ -414,7 +447,7 @@ SOFTWARE.
     if (!l) return;
     const i = nearestIdx(l, e.latlng);
     if (map.latLngToContainerPoint(e.latlng).distanceTo(map.latLngToContainerPoint(l[i])) > 40) return;
-    if (mode === 'start') moveHandle(i); else trimNear(i);
+    if (mode === 'start') moveHandle(i); else if (mode === 'split') moveSplit(i); else trimNear(i);
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && mode) { cancelMode(); setMsg(''); } });
 
@@ -477,6 +510,81 @@ SOFTWARE.
   }
 
   $('teStart').addEventListener('click', enterStart);
+
+  /* ---------- Split the track ---------- */
+  // Part 1 runs from the start to the split point, part 2 from the split point to the finish (the split point is in
+  // both, so part 2 starts where part 1 ends). Part 2 goes to a new layer or becomes a 2nd segment of this layer.
+  let splitHandle = null, splitIdx = 0, splitD = null;
+
+  function enterSplit() {
+    const l = curLine();
+    if (!l || mode) return;
+    if (l.length < 3) { setMsg('This track is too short to split.', true); return; }
+    mode = 'split';
+    splitD = cumDist(l);
+    splitIdx = idxAtDist(splitD, splitD[l.length - 1] / 2);          // start halfway
+    splitIdx = Math.max(1, Math.min(l.length - 2, splitIdx));
+    splitHandle = L.marker(l[splitIdx], {
+      draggable: true, zIndexOffset: 2000, title: 'Drag along the track to the split point',
+      icon: L.divIcon({ className: 'te-handle x', html: '&#9986;', iconSize: [28, 28] })
+    }).addTo(map);
+    splitHandle.on('drag', () => moveSplit(nearestIdx(curLine(), splitHandle.getLatLng())));
+    splitHandle.on('dragend', () => moveSplit(splitIdx));
+    setMsg('');
+    updateButtons();
+    moveSplit(splitIdx);
+  }
+
+  function exitSplit() {
+    if (splitHandle) { splitHandle.remove(); splitHandle = null; }
+    splitD = null;
+    mode = null;
+    updateButtons();
+    notify();
+  }
+
+  function moveSplit(i) {
+    const l = curLine();
+    if (!splitHandle || !l) return;
+    splitIdx = Math.max(1, Math.min(l.length - 2, i));
+    splitHandle.setLatLng(l[splitIdx]);
+    const D = splitD, total = D[l.length - 1];
+    $('teSplitInfo').textContent = 'Part 1: ' + km(D[splitIdx]) + ' km \u00b7 part 2: ' + km(total - D[splitIdx]) + ' km';
+    notify();
+  }
+
+  function applySplit() {
+    const l = curLine();
+    if (mode !== 'split' || !l) return;
+    const k = splitIdx, D = splitD;
+    const asLayer = document.querySelector('input[name=teSplitAs]:checked').value === 'layer';
+    const p1 = l.slice(0, k + 1).map(p => p.slice()), p2 = l.slice(k).map(p => p.slice());
+    const f = cur.f, i = cur.i;
+    const base = f.name.replace(/\.[a-z0-9]{2,4}$/i, ''), ext = (/\.[a-z0-9]{2,4}$/i.exec(f.name) || ['.gpx'])[0];
+    let name2 = base + ' (part 2)' + ext, n = 2;
+    while (G.getFiles().some(x => x.name.toLowerCase() === name2.toLowerCase())) name2 = base + ' (part 2-' + (n++) + ')' + ext;
+    if (!confirm('Split the track at km ' + km(D[k]) + '?\n\nPart 1: ' + km(D[k]) + ' km (stays in "' + f.name + '")\nPart 2: ' +
+        km(D[l.length - 1] - D[k]) + ' km ' + (asLayer ? '(new layer "' + name2 + '")' : '(second track segment in the same layer)'))) return;
+    exitSplit();
+    const u = { f, i, line: l, what: 'Split' };
+    f.lines[i] = p1;
+    if (asLayer) {
+      G.addWaypointsToFile(f, []);                                   // redraw part 1 first
+      u.addedFile = G.addWaypointFile(name2, [], [p2], []);          // waypoints stay in the original layer
+    } else {
+      f.lines.splice(i + 1, 0, p2);
+      u.addedSegment = p2;
+      G.addWaypointsToFile(f, []);
+    }
+    undoStack.push(u);
+    cur = { f, i };
+    fillTracks();
+    setMsg('Split at km ' + km(D[k]) + ': part 1 ' + km(D[k]) + ' km, part 2 ' + km(D[l.length - 1] - D[k]) + ' km.');
+  }
+
+  $('teSplit').addEventListener('click', enterSplit);
+  $('teSplitOk').addEventListener('click', applySplit);
+  $('teSplitCancel').addEventListener('click', () => { exitSplit(); setMsg(''); });
 
   /* ---------- Reverse the track ---------- */
   // The finish becomes the start and the other way round (heights stay with their points).
@@ -625,6 +733,7 @@ SOFTWARE.
       '<li><b>Track</b> button on the map (appears when a track is loaded): choose a track.</li>' +
       '<li><b>Kilometre markers / Direction arrows:</b> numbered circles every 1, 2, 5 … km and arrows that show the direction. <i>Auto</i> picks the distance from the zoom level.</li>' +
       '<li><b>Change start point:</b> drag the green S along the track and click it. The part after the new start comes first.</li>' +
+      '<li><b>Split:</b> drag the orange scissors to a point and split the track in two, e.g. one part per day.</li>' +
       '<li><b>Reverse:</b> turns the direction of the track around; the finish becomes the start.</li>' +
       '<li><b>Trim:</b> move A and B and remove the part between them, or keep only that part.</li>' +
       '<li><b>Dotted line between route points:</b> shows or hides the dashed line of a route; the route points stay.</li>' +
@@ -638,6 +747,7 @@ SOFTWARE.
     state: () => ({
       file: cur && cur.f, index: cur && cur.i, mode,
       startIdx: mode === 'start' ? handleIdx : null,
+      splitIdx: mode === 'split' ? splitIdx : null,
       trimA: mode === 'trim' ? trimA : null, trimB: mode === 'trim' ? trimB : null,
       trimRanges: mode === 'trim' && curLine() ? trimRanges() : []
     }),
@@ -651,6 +761,6 @@ SOFTWARE.
       return true;
     },
     // a point of the chosen track was picked elsewhere (the profile): move the S, or the nearest of A and B
-    pick: idx => { if (mode === 'start') moveHandle(idx); else if (mode === 'trim') trimNear(idx); return !!mode; }
+    pick: idx => { if (mode === 'start') moveHandle(idx); else if (mode === 'trim') trimNear(idx); else if (mode === 'split') moveSplit(idx); return !!mode; }
   };
 })();
