@@ -753,12 +753,23 @@ function showCopyDialog(sourceFile, sourceWaypoint) {
   title.style.marginTop = '0';
 
   // Naam van de POI
+  // Naam van de POI + de laag waar hij vandaan komt
   const info = document.createElement('p');
-  info.textContent = sourceWaypoint.name || 'Nameless POI';
+  const poiName = document.createElement('b');
+  poiName.textContent = sourceWaypoint.name || 'Nameless POI';
+  const from = document.createElement('span');
+  from.style.cssText = 'color:#555;margin-left:6px;';
+  const dot = document.createElement('span');
+  dot.style.cssText = 'display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 6px;vertical-align:baseline;' +
+    'background:' + ((sourceFile && sourceFile.color) || '#888');
+  const srcName = document.createElement('span');
+  srcName.textContent = (sourceFile && sourceFile.name) || '?';
+  from.append('from layer', dot, srcName);
+  info.append(poiName, from);
 
   // Label
   const label = document.createElement('label');
-  label.textContent = 'Layer:';
+  label.textContent = 'To layer:';
   label.style.display = 'block';
   label.style.marginBottom = '6px';
 
