@@ -949,7 +949,8 @@ function draw(f) {
       })
       .addTo(f.group);
 
-    m.on('click', () => {
+    m.on('click', e => {
+      if (handleMultiSelectClick(e, f, w, m)) return;    // selectiemodus of Ctrl+klik
       if (editMode) {
         m.closePopup();
         selectPoint(f, w);
@@ -1364,6 +1365,8 @@ window.GpxMap = {
   setLayerVisible,
   askFileName,     // naamdialoog: GpxMap.askFileName('naam', '.gpx').then(n => ...)
   exportBaseName,  // standaardnaam: actieve laag + datum
+  getSelection: () => multiSel.slice(),            // meervoudige selectie [{f, w}]
+  clearSelection: () => clearMultiSelect(),
   setLayerColor,   // kleur van een laag wijzigen: GpxMap.setLayerColor(f, '#rrggbb')
   makeWpt,
   registerSymbol,
@@ -2431,6 +2434,302 @@ const RouteControl = L.Control.extend({
 });
 routeControl = new RouteControl().addTo(map);
 syncRouteButton();
+
+/* =====================================================
+   MEERDERE POI'S SELECTEREN EN IN ÉÉN KEER KOPIËREN
+   - Knop "Select" op de kaart: klik op POI's om ze te (de)selecteren
+   - Ctrl+klik (Mac: Cmd+klik) werkt ook zonder selectiemodus
+   - In de selectiemodus: Shift+slepen = kader trekken
+   - Geselecteerde POI's krijgen een oranje ring; het venster rechtsonder toont de lijst
+   ===================================================== */
+let multiMode = false;
+let multiSel = [];                                  // [{ f: laag, w: waypoint }]
+const multiRings = L.layerGroup().addTo(map);
+let selectControl = null;
+let boxMode = false;                                // "Box"-knop: slepen = kader, ook zonder Shift
+
+function handleMultiSelectClick(e, f, w, m) {
+  const oe = e && e.originalEvent;
+  if (!multiMode && !(oe && (oe.ctrlKey || oe.metaKey))) return false;
+  if (!f.wpts.includes(w)) return false;            // alleen gewone POI's, geen routepunten
+  m.closePopup();
+  toggleMultiSelect(f, w);
+  return true;
+}
+
+function toggleMultiSelect(f, w) {
+  const i = multiSel.findIndex(s => s.w === w);
+  if (i >= 0) multiSel.splice(i, 1); else multiSel.push({ f, w });
+  updateMultiSelect();
+}
+
+function addMultiSelect(list) {
+  list.forEach(({ f, w }) => { if (!multiSel.some(s => s.w === w)) multiSel.push({ f, w }); });
+  updateMultiSelect();
+}
+
+function clearMultiSelect() {
+  multiSel = [];
+  updateMultiSelect();
+}
+
+function setMultiMode(on) {
+  multiMode = on;
+  document.body.classList.toggle('multi-select', on);
+  if (selectControl) selectControl._btn.classList.toggle('on', on);
+  if (on) map.closePopup(); else setBoxMode(false);
+  updateMultiSelect();
+}
+
+function updateMultiSelect() {
+  // punten die niet meer bestaan (laag of POI verwijderd) uit de selectie halen
+  multiSel = multiSel.filter(s => files.includes(s.f) && s.f.wpts.includes(s.w));
+  multiRings.clearLayers();
+  multiSel.forEach(s => {
+    // oranje ring om de kop van de pin (de pin staat met zijn punt op de coördinaat)
+    L.marker([s.w.lat, s.w.lon], {
+      interactive: false, keyboard: false, zIndexOffset: -1000,
+      icon: L.divIcon({
+        className: 'ms-ring', iconSize: [40, 40], iconAnchor: [20, 47],
+        html: '<div style="width:40px;height:40px;box-sizing:border-box;border:4px solid #f57c00;border-radius:50%;' +
+              'box-shadow:0 0 0 2px rgba(255,255,255,.85),0 0 6px rgba(0,0,0,.35)"></div>'
+      })
+    }).addTo(multiRings);
+  });
+  renderMultiPanel();
+}
+
+function ensureMultiStyles() {
+  if (document.getElementById('multiSelStyles')) return;
+  const st = document.createElement('style');
+  st.id = 'multiSelStyles';
+  st.textContent = `
+    #multiPanel { position: fixed; right: 14px; bottom: 28px; z-index: 1200; width: 330px; max-width: calc(100vw - 28px);
+      background: #fff; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,.3); padding: 12px;
+      font: 13px/1.4 Arial, Helvetica, sans-serif; color: #222; display: flex; flex-direction: column; max-height: 60vh; }
+    #multiPanel .ms-h { display: flex; align-items: center; gap: 8px; font-weight: bold; font-size: 14px; }
+    #multiPanel .ms-h span { flex: 1; }
+    #multiPanel .ms-hint { color: #6b7785; font-size: 12px; margin: 4px 0 8px; }
+    #multiPanel ul { list-style: none; margin: 0 0 8px; padding: 0; overflow: auto; border-top: 1px solid #eee; min-height: 0; }
+    #multiPanel li { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-bottom: 1px solid #eee; }
+    #multiPanel li .ms-n { flex: 1; min-width: 0; cursor: pointer; }
+    #multiPanel li .ms-n b, #multiPanel li .ms-n small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #multiPanel li .ms-n small { color: #6b7785; }
+    #multiPanel li .ms-d { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+    #multiPanel li button { padding: 1px 6px; }
+    #multiPanel .ms-empty { color: #6b7785; padding: 6px 0; }
+    #multiPanel select { width: 100%; padding: 5px; margin: 3px 0 10px; }
+    #multiPanel .ms-btns { display: flex; justify-content: flex-end; gap: 8px; }
+    .ms-ring { background: none; border: 0; pointer-events: none; }
+    body.multi-select .leaflet-marker-icon { cursor: copy; }
+    #map.ms-boxmode, #map.ms-boxmode .leaflet-interactive, .ms-boxmode.leaflet-container { cursor: crosshair; }`;
+  document.head.appendChild(st);
+}
+
+function renderMultiPanel() {
+  let panel = document.getElementById('multiPanel');
+  if (!multiMode && !multiSel.length) { if (panel) panel.remove(); return; }
+  ensureMultiStyles();
+  if (!panel) {
+    panel = document.createElement('div');
+    panel.id = 'multiPanel';
+    L.DomEvent.disableClickPropagation(panel);
+    L.DomEvent.disableScrollPropagation(panel);
+    document.body.appendChild(panel);
+  }
+  const prevTarget = panel.querySelector('select') ? panel.querySelector('select').value : '';
+  panel.innerHTML = '';
+
+  const head = document.createElement('div');
+  head.className = 'ms-h';
+  const ht = document.createElement('span');
+  ht.textContent = 'Selected POIs (' + multiSel.length + ')';
+  const boxBtn = makeButton('square-o', 'Box', { title: 'Drag on the map to select with a box (key B). Click again to pan the map.' });
+  boxBtn.id = 'msBoxBtn';
+  boxBtn.classList.toggle('on', boxMode);
+  boxBtn.onclick = () => setBoxMode(!boxMode);
+  const close = makeButton('times', '', { title: 'Stop selecting and clear the selection' });
+  close.onclick = () => { clearMultiSelect(); setMultiMode(false); };
+  head.append(ht, boxBtn, close);
+
+  const hint = document.createElement('div');
+  hint.className = 'ms-hint';
+  hint.textContent = multiMode
+    ? 'Click POIs to add or remove them. Box button (or key B) on + drag = select with a box. Shift + drag also works with a mouse.'
+    : 'Ctrl + click a POI to add or remove it. Key B = box selection.';
+
+  const ul = document.createElement('ul');
+  if (!multiSel.length) {
+    const li = document.createElement('li');
+    li.className = 'ms-empty';
+    li.textContent = 'Nothing selected yet.';
+    ul.appendChild(li);
+  }
+  multiSel.forEach(sel => {
+    const li = document.createElement('li');
+    const d = document.createElement('span');
+    d.className = 'ms-d';
+    d.style.background = sel.f.color;
+    const n = document.createElement('div');
+    n.className = 'ms-n';
+    n.title = 'Show on the map';
+    const b = document.createElement('b');
+    b.textContent = sel.w.name || 'Nameless POI';
+    const sm = document.createElement('small');
+    sm.textContent = 'from layer ' + sel.f.name;
+    n.append(b, sm);
+    n.onclick = () => map.panTo([sel.w.lat, sel.w.lon]);
+    const rm = makeButton('times', '', { cls: 'pp-del', title: 'Remove from the selection' });
+    rm.onclick = () => toggleMultiSelect(sel.f, sel.w);
+    li.append(d, n, rm);
+    ul.appendChild(li);
+  });
+
+  const lab = document.createElement('label');
+  lab.textContent = 'Copy to layer:';
+  const sel = document.createElement('select');
+  files.forEach((f, i) => sel.add(new Option(f.name, String(i))));
+  sel.add(new Option('＋ Make new layer', 'new'));
+  if (prevTarget && Array.from(sel.options).some(o => o.value === prevTarget)) sel.value = prevTarget;
+  else sel.value = 'new';
+  lab.appendChild(sel);
+
+  const btns = document.createElement('div');
+  btns.className = 'ms-btns';
+  const clr = makeButton('eraser', 'Clear', { title: 'Clear the selection' });
+  clr.onclick = clearMultiSelect;
+  clr.disabled = !multiSel.length;
+  const cp = makeButton('clone', 'Copy ' + multiSel.length + ' POIs', { cls: 'pp-primary' });
+  cp.disabled = !multiSel.length;
+  cp.onclick = () => copyMultiSelection(sel.value);
+  btns.append(clr, cp);
+
+  panel.append(head, hint, ul, lab, btns);
+}
+
+function copyMultiSelection(target) {
+  if (!multiSel.length) return;
+  let targetFile, skipped = 0;
+  if (target === 'new') {
+    const first = multiSel[0].f.name.replace(/\.[^.]+$/, '');
+    const sameSource = multiSel.every(s => s.f === multiSel[0].f);
+    const name = prompt('Name of the new layer:', (sameSource ? first : 'Selection') + '_Copy.gpx');
+    if (name === null) return;
+    if (!name.trim()) { alert('Please enter a name for the new layer.'); return; }
+    targetFile = { name: name.trim(), color: nextColor(), wpts: [], lines: [], routes: [], group: null };
+    files.push(targetFile);
+  } else {
+    targetFile = files[Number(target)];
+    if (!targetFile) return;
+  }
+  multiSel.forEach(s => {
+    if (s.f === targetFile) { skipped++; return; }    // staat al in die laag
+    targetFile.wpts.push(cloneWaypoint(s.w));
+  });
+  const n = multiSel.length - skipped;
+  draw(targetFile);
+  clearMultiSelect();
+  setMultiMode(false);
+  renderList();
+  save();
+  msg(n + ' POI' + (n === 1 ? '' : 's') + ' copied to: ' + targetFile.name +
+      (skipped ? ' (' + skipped + ' skipped: already in that layer)' : ''));
+}
+
+/* Kader trekken: Shift + slepen (altijd), of gewoon slepen als de "Box"-knop aan staat.
+   Leaflets eigen Shift-zoomkader (boxZoom) wordt daarvoor uitgezet.
+   De handlers staan in de capture-fase op window, zodat ze vóór Leaflet en vóór
+   andere plug-ins komen (anders gaat de kaart pannen). */
+function setBoxMode(on) {
+  boxMode = !!on;
+  map.getContainer().classList.toggle('ms-boxmode', boxMode);
+  const b = document.getElementById('msBoxBtn');
+  if (b) b.classList.toggle('on', boxMode);
+}
+
+// Sneltoets B: kadermodus aan/uit (zet zo nodig ook de selectiemodus aan).
+// Handig op een touchpad: Windows negeert touchpad-klikken vaak zolang er een toets
+// (zoals Shift) wordt ingedrukt, waardoor Shift + slepen daar niet werkt.
+window.addEventListener('keydown', e => {
+  if (e.key !== 'b' && e.key !== 'B') return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const t = e.target;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+  if (document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  if (!multiMode) setMultiMode(true);
+  setBoxMode(!boxMode);
+});
+
+(function boxSelect() {
+  map.boxZoom.disable();
+  const box = map.getContainer();
+  let start = null, rect = null, shiftHeld = false;
+  window.addEventListener('keydown', e => { if (e.key === 'Shift') shiftHeld = true; }, true);
+  window.addEventListener('keyup', e => { if (e.key === 'Shift') shiftHeld = false; }, true);
+  window.addEventListener('blur', () => { shiftHeld = false; });
+
+  function wantsBox(e) {
+    if (e.button !== 0 || !box.contains(e.target)) return false;
+    if (e.target.closest && e.target.closest('.leaflet-control, .leaflet-popup')) return false;
+    return e.shiftKey || shiftHeld || boxMode;
+  }
+  function onDown(e) {
+    if (!wantsBox(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();                   // geen kaart verslepen, geen andere handlers
+    if (rect) return;                               // pointerdown en mousedown: maar één keer starten
+    map.dragging.disable();
+    start = map.mouseEventToLatLng(e);
+    rect = L.rectangle([start, start], { color: '#f57c00', weight: 2, dashArray: '5 4', fillOpacity: .08, interactive: false }).addTo(map);
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('mouseup', onUp, true);
+  }
+  window.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' || e.pointerType === 'pen') onDown(e); }, true);
+  window.addEventListener('mousedown', onDown, true);
+
+  function onMove(e) { if (rect) { e.preventDefault(); rect.setBounds([start, map.mouseEventToLatLng(e)]); } }
+  function onUp(e) {
+    window.removeEventListener('pointermove', onMove, true);
+    window.removeEventListener('mousemove', onMove, true);
+    window.removeEventListener('pointerup', onUp, true);
+    window.removeEventListener('mouseup', onUp, true);
+    map.dragging.enable();
+    if (!rect) return;
+    const b = L.latLngBounds(start, map.mouseEventToLatLng(e));
+    rect.remove(); rect = null; start = null;
+    const a = map.latLngToContainerPoint(b.getNorthWest()), z = map.latLngToContainerPoint(b.getSouthEast());
+    if (Math.abs(a.x - z.x) < 4 && Math.abs(a.y - z.y) < 4) return;   // alleen een klik
+    // klik die na het slepen volgt niet als kaart-/markerklik laten tellen
+    const swallow = ev => { ev.stopPropagation(); ev.preventDefault(); };
+    window.addEventListener('click', swallow, true);
+    setTimeout(() => window.removeEventListener('click', swallow, true), 60);
+    const hits = [];
+    files.forEach(f => { if (!f.hidden) f.wpts.forEach(w => { if (b.contains([w.lat, w.lon])) hits.push({ f, w }); }); });
+    addMultiSelect(hits);
+    if (!hits.length) msg('No POIs in the box.');
+  }
+})();
+
+/* Select-knop in de kaart (onder Edit / Route) */
+const SelectControl = L.Control.extend({
+  options: { position: 'topleft' },
+  onAdd: function () {
+    const b = L.DomUtil.create('button', 'leaflet-bar edit-toggle pp-btn');
+    b.type = 'button';
+    b.innerHTML = '<i class="fa fa-object-group"></i> Select';
+    b.title = 'Select several POIs to copy them in one go';
+    L.DomEvent.disableClickPropagation(b);
+    L.DomEvent.on(b, 'click', () => setMultiMode(!multiMode));
+    this._btn = b;
+    return b;
+  }
+});
+selectControl = new SelectControl().addTo(map);
+changeHooks.push(() => { if (multiSel.length || multiMode) updateMultiSelect(); });
 
 function setEdit(on) {
   editMode = on;
